@@ -1,0 +1,6 @@
+{
+  "name": "Mafiya O'yini",
+  "description": "O'zbek tilidagi onlayn va botlar bilan o'ynaladigan Mafiya o'yini platformasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
