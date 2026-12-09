@@ -31,9 +31,10 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'id', 'name', 'type', 'badge', 'max_players', 'players_count',
-        'is_fast', 'isDefault', 'creatorId', 'phase', 'phase_end_time',
-        'duration_sec', 'last_event', 'night_actions', 'votes',
-        'komissar_checked', 'bot_last_tick', 'createdAt', 'updatedAt'
+        'is_fast', 'isDefault', 'isPrivate', 'roomCode', 'invitedUsers',
+        'creatorId', 'phase', 'phase_end_time', 'duration_sec', 'last_event',
+        'night_actions', 'votes', 'komissar_checked', 'bot_last_tick',
+        'createdAt', 'updatedAt'
       ])
       && isValidId(data.id)
       && data.id == roomId
@@ -44,6 +45,9 @@ service cloud.firestore {
       && data.players_count is number && data.players_count >= 0 && data.players_count <= 50
       && data.is_fast is bool
       && data.isDefault is bool
+      && (!('isPrivate' in data) || data.isPrivate is bool)
+      && (!('roomCode' in data) || (isValidId(data.roomCode) && data.roomCode.size() <= 24))
+      && (!('invitedUsers' in data) || (data.invitedUsers is list && data.invitedUsers.size() <= 30))
       && isValidId(data.creatorId)
       && data.phase in ['lobby', 'night', 'day']
       && data.phase_end_time is number && data.phase_end_time >= 0
@@ -58,7 +62,7 @@ service cloud.firestore {
     }
 
     function isValidPlayer(data, playerId) {
-      return data.keys().hasAll(['id', 'name', 'numId', 'roleKey', 'isDead', 'isUser'])
+      return data.keys().hasAll(['id', 'name', 'numId', 'roleKey', 'isDead', 'isUser', 'joinedAt'])
       && data.keys().hasOnly(['id', 'name', 'numId', 'roleKey', 'isDead', 'isUser', 'joinedAt'])
       && isValidId(data.id)
       && data.id == playerId
@@ -67,7 +71,7 @@ service cloud.firestore {
       && data.roleKey is string && data.roleKey.size() >= 2 && data.roleKey.size() <= 24
       && data.isDead is bool
       && data.isUser is bool
-      && (!('joinedAt' in data) || data.joinedAt is number);
+      && data.joinedAt is number && data.joinedAt >= 0;
     }
 
     function isValidMessage(data, messageId) {
@@ -79,11 +83,36 @@ service cloud.firestore {
       && (!('senderId' in data) || (data.senderId is string && data.senderId.size() <= 64))
       && data.text is string && data.text.size() >= 1 && data.text.size() <= 400
       && data.type in ['system', 'user', 'night-action', 'mafia-chat']
-      && data.timestamp is number;
+      && data.timestamp is number && data.timestamp >= 0;
+    }
+
+    function isValidNickname(data, nickId) {
+      return data.keys().hasAll(['id', 'nick', 'ownerId', 'updatedAt'])
+      && data.keys().hasOnly(['id', 'nick', 'ownerId', 'updatedAt'])
+      && isValidId(data.id)
+      && data.id == nickId
+      && data.nick is string && data.nick.size() >= 1 && data.nick.size() <= 32
+      && isValidId(data.ownerId)
+      && data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    match /nicknames/{nickId} {
+      allow get: if isValidId(nickId);
+      allow list: if false;
+
+      allow create: if isValidId(nickId)
+        && isValidNickname(incoming(), nickId);
+
+      allow update: if isValidId(nickId)
+        && isValidNickname(incoming(), nickId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId;
+
+      allow delete: if isValidId(nickId);
     }
 
     match /rooms/{roomId} {
-      // Public multiplayer rooms contain no PII; list is bounded by client limit(50)
+      // Client queries ALWAYS filter where('max_players', '>=', 5) + limit(50)
       allow get: if isValidId(roomId);
       allow list: if resource.data.max_players >= 5;
 
@@ -95,9 +124,12 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().isDefault == existing().isDefault
         && incoming().creatorId == existing().creatorId
+        && (!('roomCode' in existing()) || incoming().roomCode == existing().roomCode)
+        && (!('isPrivate' in existing()) || incoming().isPrivate == existing().isPrivate)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'players_count', 'phase', 'phase_end_time', 'last_event',
-          'night_actions', 'votes', 'komissar_checked', 'bot_last_tick', 'updatedAt'
+          'night_actions', 'votes', 'komissar_checked', 'bot_last_tick',
+          'updatedAt', 'invitedUsers', 'duration_sec', 'roomCode', 'isPrivate'
         ]);
 
       // Default rooms can NEVER be deleted; only non-default rooms can be deleted
@@ -106,7 +138,8 @@ service cloud.firestore {
 
       match /players/{playerId} {
         allow get: if isValidId(roomId) && isValidId(playerId);
-        allow list: if isValidId(roomId) && resource.data.name is string;
+        // Client queries ALWAYS filter where('joinedAt', '>=', 0) + limit(50)
+        allow list: if isValidId(roomId) && resource.data.joinedAt >= 0;
 
         allow create: if isValidId(roomId)
           && isValidId(playerId)
@@ -125,7 +158,8 @@ service cloud.firestore {
 
       match /messages/{messageId} {
         allow get: if isValidId(roomId) && isValidId(messageId);
-        allow list: if isValidId(roomId) && resource.data.timestamp is number;
+        // Client queries ALWAYS filter where('timestamp', '>=', 0) + limit(100)
+        allow list: if isValidId(roomId) && resource.data.timestamp >= 0;
 
         allow create: if isValidId(roomId)
           && isValidId(messageId)

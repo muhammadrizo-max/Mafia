@@ -1,10 +1,16 @@
 import React, { useState } from 'react';
-import { X, PlusCircle, Zap, Shield } from 'lucide-react';
+import { X, PlusCircle, Zap, Shield, Lock, Globe, UserPlus } from 'lucide-react';
 
 interface CreateRoomModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreate: (name: string, maxPlayers: number, type: string) => Promise<void> | void;
+  onCreate: (
+    name: string,
+    maxPlayers: number,
+    type: string,
+    isPrivate: boolean,
+    invitedNicks: string[]
+  ) => Promise<void> | void;
 }
 
 export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
@@ -15,6 +21,8 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
   const [roomName, setRoomName] = useState('');
   const [maxPlayers, setMaxPlayers] = useState(15);
   const [roomType, setRoomType] = useState('public');
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [invitedInput, setInvitedInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen) return null;
@@ -24,8 +32,22 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
-      await onCreate(roomName.trim() || 'Maxsus Mafiya Xonasi', maxPlayers, roomType);
+      const invitedNicks = isPrivate
+        ? invitedInput
+            .split(/[\s,]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+      await onCreate(
+        roomName.trim() || 'Maxsus Mafiya Xonasi',
+        maxPlayers,
+        roomType,
+        isPrivate,
+        invitedNicks
+      );
       setRoomName('');
+      setInvitedInput('');
+      setIsPrivate(false);
       onClose();
     } finally {
       setIsSubmitting(false);
@@ -34,7 +56,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-lg bg-[#faf6ee] dark:bg-zinc-950 border border-[#d4c6ae] dark:border-amber-500/30 rounded-2xl shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-lg bg-[#faf6ee] dark:bg-zinc-950 border border-[#d4c6ae] dark:border-amber-500/30 rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
         {/* Header */}
         <div className="p-5 border-b border-[#e0d4c0] dark:border-zinc-800 flex items-center justify-between bg-[#f4ede0] dark:bg-zinc-900">
           <div className="flex items-center gap-3">
@@ -46,7 +68,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                 Yangi Xona Yaratish
               </h2>
               <p className="text-xs text-[#5c5047] dark:text-zinc-400">
-                O'z qoidalaringiz bilan o'yin tashkil qiling
+                Unikal Xona ID bilan do'stlaringizni taklif qiling
               </p>
             </div>
           </div>
@@ -99,7 +121,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
 
           <div>
             <label className="block text-xs font-semibold text-[#3d342d] dark:text-zinc-300 uppercase tracking-wider mb-2">
-              Xona Turi
+              O'yin Tezligi
             </label>
             <div className="grid grid-cols-2 gap-3">
               <button
@@ -120,7 +142,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                 />
                 <div>
                   <div className="text-sm font-semibold">Standart Xona</div>
-                  <div className="text-[11px] opacity-75">60s tungi raund</div>
+                  <div className="text-[11px] opacity-75 font-mono">30s Tun · 45s Kun</div>
                 </div>
               </button>
 
@@ -142,11 +164,71 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                 />
                 <div>
                   <div className="text-sm font-semibold">Tezkor Turnir</div>
-                  <div className="text-[11px] opacity-75">45s tezkor raund</div>
+                  <div className="text-[11px] opacity-75 font-mono">20s Tun · 25s Kun</div>
                 </div>
               </button>
             </div>
           </div>
+
+          {/* Privacy Checkbox: Maxfiy vs Ommaviy */}
+          <div>
+            <label className="block text-xs font-semibold text-[#3d342d] dark:text-zinc-300 uppercase tracking-wider mb-2">
+              Xona Toifasi
+            </label>
+            <label
+              className={`flex items-start gap-3 p-3.5 rounded-xl border transition-all cursor-pointer ${
+                isPrivate
+                  ? 'bg-amber-500/10 dark:bg-amber-500/10 border-amber-600 dark:border-amber-500/60'
+                  : 'bg-[#efe7d8] dark:bg-zinc-900 border-[#cfc0a8] dark:border-zinc-800 hover:border-amber-600/40'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={isPrivate}
+                onChange={(e) => setIsPrivate(e.target.checked)}
+                className="mt-1 w-4 h-4 accent-red-700 dark:accent-amber-500 rounded cursor-pointer shrink-0"
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#1f1916] dark:text-white">
+                  {isPrivate ? (
+                    <>
+                      <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span>Maxfiy Xona (Yopiq)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Globe className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                      <span>Ommaviy Xona (Ochiq — Maxfiy qilish uchun belgilang)</span>
+                    </>
+                  )}
+                </div>
+                <p className="text-[11px] text-[#5c5047] dark:text-zinc-400 mt-1 leading-relaxed">
+                  {isPrivate
+                    ? "Bosh sahifada hammaga ko'rinmaydi. Faqat unikal Xona ID orqali qidirgan yoki unikal nickname bilan taklif qilingan o'yinchilar kira oladi."
+                    : "Bosh sahifadagi umumiy ro'yxatda ko'rinadi va istalgan o'yinchi qo'shila oladi."}
+                </p>
+              </div>
+            </label>
+          </div>
+
+          {isPrivate && (
+            <div className="animate-fade-in">
+              <label className="block text-xs font-semibold text-[#3d342d] dark:text-zinc-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                <UserPlus className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>Taklif qilinadigan unikal nickname'lar (ixtiyoriy)</span>
+              </label>
+              <input
+                type="text"
+                value={invitedInput}
+                onChange={(e) => setInvitedInput(e.target.value)}
+                placeholder="Masalan: Oyinchi_4821, Sardor_77"
+                className="w-full px-4 py-2.5 bg-[#efe7d8] dark:bg-zinc-900 border border-[#cfc0a8] dark:border-zinc-800 rounded-xl text-[#1f1916] dark:text-white placeholder-[#7c6d61] dark:placeholder-zinc-600 focus:outline-none focus:border-amber-500 text-xs"
+              />
+              <p className="text-[10px] text-[#6f6054] dark:text-zinc-500 mt-1">
+                Xona yaratilgandan keyin ham ichkaridan unikal nickname yoki Xona ID orqali taklif qilishingiz mumkin.
+              </p>
+            </div>
+          )}
 
           <div className="pt-2 flex justify-end gap-3 border-t border-[#e0d4c0] dark:border-zinc-800">
             <button

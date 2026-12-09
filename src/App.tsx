@@ -8,7 +8,7 @@ import { AtmosphericBackground } from './components/AtmosphericBackground';
 import { GameSkyBackground } from './components/GameSkyBackground';
 import { RoomSummary, GameState, Role } from './types';
 import { ROLES_DATA } from './data/roles';
-import { gameApi, ensureDefaultRooms } from './services/gameApi';
+import { gameApi, ensureDefaultRooms, normalizeNicknameKey } from './services/gameApi';
 import { soundEngine } from './utils/sound';
 import { AlertCircle, X } from 'lucide-react';
 
@@ -18,13 +18,6 @@ export default function App() {
     return saved === 'light' ? 'light' : 'dark';
   });
 
-  const [userName, setUserName] = useState<string>(() => {
-    return (
-      localStorage.getItem('mafia_user_name') ||
-      `O'yinchi_${Math.floor(100 + Math.random() * 900)}`
-    );
-  });
-
   const [userId] = useState<string>(() => {
     let id = localStorage.getItem('mafia_user_id');
     if (!id) {
@@ -32,6 +25,13 @@ export default function App() {
       localStorage.setItem('mafia_user_id', id);
     }
     return id;
+  });
+
+  const [userName, setUserName] = useState<string>(() => {
+    return (
+      localStorage.getItem('mafia_user_name') ||
+      `Oyinchi_${Math.floor(1000 + Math.random() * 9000)}`
+    );
   });
 
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
@@ -44,6 +44,8 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isLoadingRooms, setIsLoadingRooms] = useState(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const userNickKey = normalizeNicknameKey(userName);
 
   // Inside a game room, Day/Night phase drives the visual theme; in Lobby, user's Dark/Light choice drives it
   const inGameRoom = Boolean(activeRoomId && gameState);
@@ -67,13 +69,28 @@ export default function App() {
     soundEngine.enabled = soundEnabled;
   }, [soundEnabled]);
 
-  // Seed default 6 rooms once & subscribe to real-time shared rooms in Firestore
+  // Ensure every visitor receives a globally unique nickname in Firestore
+  useEffect(() => {
+    const saved = localStorage.getItem('mafia_user_name') || undefined;
+    gameApi
+      .ensureUniqueNickname(userId, saved)
+      .then((claimed) => {
+        if (claimed.nick) {
+          setUserName(claimed.nick);
+          localStorage.setItem('mafia_user_name', claimed.nick);
+        }
+      })
+      .catch(console.error);
+  }, [userId]);
+
+  // Seed default 6 rooms & subscribe to real-time shared rooms in Firestore
   useEffect(() => {
     ensureDefaultRooms().catch(console.error);
     const unsub = gameApi.subscribeRooms(
       (list) => {
         setRooms(list);
         setIsLoadingRooms(false);
+        setErrorBanner(null);
       },
       () => {
         setIsLoadingRooms(false);
@@ -120,6 +137,15 @@ export default function App() {
     return () => clearInterval(timer);
   }, [activeRoomId]);
 
+  const handleClaimNickname = async (desiredName: string) => {
+    const res = await gameApi.claimNickname(userId, desiredName, userName);
+    if (res.success && res.nick) {
+      setUserName(res.nick);
+      localStorage.setItem('mafia_user_name', res.nick);
+    }
+    return { success: res.success, error: res.error };
+  };
+
   const handleRefreshRooms = useCallback(() => {
     setIsLoadingRooms(true);
     ensureDefaultRooms().finally(() => {
@@ -142,10 +168,16 @@ export default function App() {
     }
   };
 
-  const handleCreateRoom = async (name: string, maxPlayers: number, type: string) => {
+  const handleCreateRoom = async (
+    name: string,
+    maxPlayers: number,
+    type: string,
+    isPrivate: boolean,
+    invitedNicks: string[]
+  ) => {
     setErrorBanner(null);
     try {
-      const data = await gameApi.createRoom(name, maxPlayers, type, userId);
+      const data = await gameApi.createRoom(name, maxPlayers, type, userId, isPrivate, invitedNicks);
       if (data.success && data.room) {
         await handleJoinRoom(data.room.id);
       } else {
@@ -155,6 +187,15 @@ export default function App() {
       console.error('Create room error:', err);
       setErrorBanner('Xona yaratishda xatolik yuz berdi');
     }
+  };
+
+  const handleFindRoomByCode = async (code: string) => {
+    return await gameApi.findRoomByCode(code);
+  };
+
+  const handleInviteUser = async (nickname: string) => {
+    if (!activeRoomId) return { success: false, error: 'Xona faol emas' };
+    return await gameApi.inviteUserToRoom(activeRoomId, nickname);
   };
 
   const handleSendAction = async (targetId: string, actionType: string) => {
@@ -206,7 +247,6 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen text-[#1f1916] dark:text-zinc-100 selection:bg-red-700 selection:text-white">
-      {/* Lobby uses Cafe Noir / Slow-Mo Standoff; Active Game Room uses Dedicated Day/Night Animated Sky */}
       {inGameRoom && gameState ? (
         <GameSkyBackground
           phase={gameState.phase}
@@ -219,7 +259,7 @@ export default function App() {
       <div className="relative z-10 min-h-screen flex flex-col">
         <Navbar
           userName={userName}
-          setUserName={setUserName}
+          onClaimNickname={handleClaimNickname}
           onOpenRoles={() => setIsRolesOpen(true)}
           theme={theme}
           onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
@@ -260,12 +300,15 @@ export default function App() {
               onRestartGame={handleRestartGame}
               onAddBots={handleAddBots}
               onAdvancePhase={handleAdvancePhase}
+              onInviteUser={handleInviteUser}
             />
           ) : (
             <LobbyView
               rooms={rooms}
               userId={userId}
+              userNickKey={userNickKey}
               onJoinRoom={handleJoinRoom}
+              onFindRoomByCode={handleFindRoomByCode}
               onOpenCreateModal={() => setIsCreateOpen(true)}
               onDeleteRoom={handleDeleteRoom}
               onRefresh={handleRefreshRooms}

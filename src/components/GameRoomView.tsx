@@ -27,6 +27,9 @@ import {
   Search,
   FastForward,
   CloudLightning,
+  Copy,
+  Check,
+  UserPlus,
 } from 'lucide-react';
 
 interface GameRoomViewProps {
@@ -41,6 +44,7 @@ interface GameRoomViewProps {
   onRestartGame: () => void;
   onAddBots: () => void;
   onAdvancePhase: () => void;
+  onInviteUser: (nickname: string) => Promise<{ success: boolean; invitedNick?: string; error?: string }>;
 }
 
 interface ToastNotice {
@@ -75,12 +79,18 @@ export const GameRoomView: React.FC<GameRoomViewProps> = ({
   onRestartGame,
   onAddBots,
   onAdvancePhase,
+  onInviteUser,
 }) => {
   const [inputText, setInputText] = useState('');
   const [chatChannel, setChatChannel] = useState<'public' | 'mafia'>('public');
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [toastNotices, setToastNotices] = useState<ToastNotice[]>([]);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [inviteNick, setInviteNick] = useState('');
+  const [inviteStatus, setInviteStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [isInviting, setIsInviting] = useState(false);
+
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const lastSeenChatCountRef = useRef<number>(0);
   const prevPhaseRef = useRef<string>(gameState.phase);
@@ -171,6 +181,31 @@ export const GameRoomView: React.FC<GameRoomViewProps> = ({
     setInputText('');
   };
 
+  const handleInviteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteNick.trim() || isInviting) return;
+    setIsInviting(true);
+    setInviteStatus(null);
+    try {
+      const res = await onInviteUser(inviteNick.trim());
+      if (res.success) {
+        setInviteStatus({ ok: true, msg: `${res.invitedNick} taklif qilindi!` });
+        setInviteNick('');
+      } else {
+        setInviteStatus({ ok: false, msg: res.error || 'Taklif qilib bo‘lmadi' });
+      }
+      setTimeout(() => setInviteStatus(null), 4500);
+    } finally {
+      setIsInviting(false);
+    }
+  };
+
+  const handleCopyRoomCode = () => {
+    navigator.clipboard?.writeText(gameState.roomCode).catch(() => {});
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
+  };
+
   const getPhaseHeader = () => {
     if (gameState.phase === 'lobby') {
       return (
@@ -224,107 +259,169 @@ export const GameRoomView: React.FC<GameRoomViewProps> = ({
       </div>
 
       {/* Top Header Controls */}
-      <div className="bg-[#faf6ee]/88 dark:bg-zinc-950/82 backdrop-blur-md border border-[#d4c6ae] dark:border-amber-500/25 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 shadow-xl">
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={onLeaveRoom}
-            className="p-2.5 rounded-xl bg-[#ebe2d3] hover:bg-[#e1d5c1] dark:bg-zinc-900 dark:hover:bg-zinc-800 text-[#1f1916] dark:text-zinc-200 transition-all border border-[#cfc0a8] dark:border-zinc-700 flex items-center gap-2 text-xs font-semibold cursor-pointer"
-          >
-            <LogOut className="w-4 h-4 text-red-700 dark:text-red-400" />
-            <span>Chiqish</span>
-          </button>
+      <div className="bg-[#faf6ee]/88 dark:bg-zinc-950/82 backdrop-blur-md border border-[#d4c6ae] dark:border-amber-500/25 rounded-2xl p-4 space-y-3 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onLeaveRoom}
+              className="p-2.5 rounded-xl bg-[#ebe2d3] hover:bg-[#e1d5c1] dark:bg-zinc-900 dark:hover:bg-zinc-800 text-[#1f1916] dark:text-zinc-200 transition-all border border-[#cfc0a8] dark:border-zinc-700 flex items-center gap-2 text-xs font-semibold cursor-pointer"
+            >
+              <LogOut className="w-4 h-4 text-red-700 dark:text-red-400" />
+              <span>Chiqish</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onToggleSound();
-              if (!soundEnabled) {
-                setTimeout(() => soundEngine.playTestSound(), 50);
-              }
-            }}
-            className="p-2.5 rounded-xl bg-[#ebe2d3] hover:bg-[#e1d5c1] dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-[#cfc0a8] dark:border-zinc-700 text-[#1f1916] dark:text-zinc-200 transition-all flex items-center gap-2 text-xs font-semibold cursor-pointer"
-            title={soundEnabled ? "Ovozni o'chirish" : 'Ovozni yoqish'}
-          >
-            {soundEnabled ? (
-              <Volume2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            ) : (
-              <VolumeX className="w-4 h-4 text-[#7c6d61] dark:text-zinc-500" />
-            )}
-            <span className="hidden sm:inline">{soundEnabled ? 'Ovoz Yoqilgan' : "Ovoz O'chirilgan"}</span>
-          </button>
-
-          <div>
-            <h2 className="font-display text-lg font-bold text-[#1f1916] dark:text-white flex items-center gap-2">
-              {gameState.roomName}
-            </h2>
-            <div className="flex items-center gap-2 text-xs text-[#5c5047] dark:text-zinc-400 font-mono">
-              <span>O'yinchilar: {gameState.players.length} kishi</span>
-              {gameState.phase !== 'lobby' && gameState.mafiaAdvantage > 0.25 && (
-                <span className="inline-flex items-center gap-1 text-red-700 dark:text-red-400 font-sans font-bold">
-                  · <CloudLightning className="w-3.5 h-3.5" /> Mafiya ustun kelmoqda
-                </span>
+            <button
+              type="button"
+              onClick={() => {
+                onToggleSound();
+                if (!soundEnabled) {
+                  setTimeout(() => soundEngine.playTestSound(), 50);
+                }
+              }}
+              className="p-2.5 rounded-xl bg-[#ebe2d3] hover:bg-[#e1d5c1] dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-[#cfc0a8] dark:border-zinc-700 text-[#1f1916] dark:text-zinc-200 transition-all flex items-center gap-2 text-xs font-semibold cursor-pointer"
+              title={soundEnabled ? "Ovozni o'chirish" : 'Ovozni yoqish'}
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <VolumeX className="w-4 h-4 text-[#7c6d61] dark:text-zinc-500" />
               )}
+              <span className="hidden sm:inline">{soundEnabled ? 'Ovoz Yoqilgan' : "Ovoz O'chirilgan"}</span>
+            </button>
+
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#1f1916] dark:text-white flex flex-wrap items-center gap-2">
+                <span>{gameState.roomName}</span>
+                {gameState.isPrivate && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-amber-700 dark:text-amber-400">
+                    <Lock className="w-3 h-3" /> Maxfiy
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCopyRoomCode}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#efe7d8] dark:bg-zinc-900 border border-[#cfc0a8] dark:border-amber-500/30 text-[11px] font-mono text-red-700 dark:text-amber-300 cursor-pointer"
+                  title="Unikal Xona ID sini nusxalash"
+                >
+                  <span>ID: {gameState.roomCode}</span>
+                  {copiedCode ? (
+                    <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              </h2>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#5c5047] dark:text-zinc-400 font-mono">
+                <span>O'yinchilar: {gameState.players.length} kishi</span>
+                <span>· {gameState.isFast ? '20s Tun / 25s Kun' : '30s Tun / 45s Kun'}</span>
+                {gameState.phase !== 'lobby' && gameState.mafiaAdvantage > 0.25 && (
+                  <span className="inline-flex items-center gap-1 text-red-700 dark:text-red-400 font-sans font-bold">
+                    · <CloudLightning className="w-3.5 h-3.5" /> Mafiya ustun kelmoqda
+                  </span>
+                )}
+              </div>
             </div>
+          </div>
+
+          {/* Action Controls */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {gameState.phase === 'lobby' && (
+              <>
+                <button
+                  type="button"
+                  onClick={onAddBots}
+                  className="px-4 py-2.5 bg-[#ebe2d3] hover:bg-[#e1d5c1] dark:bg-zinc-900 dark:hover:bg-zinc-800 text-[#1f1916] dark:text-amber-200 font-bold text-xs rounded-xl border border-[#cfc0a8] dark:border-amber-500/30 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  title="Aqlli botlar qo'shish"
+                >
+                  <Bot className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <span>+5 Bot</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onStartGame}
+                  className="px-5 py-2.5 bg-red-700 hover:bg-red-600 dark:bg-red-600 dark:hover:bg-red-500 text-white font-bold text-xs rounded-xl border border-amber-400/40 shadow-lg shadow-red-950/40 transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current text-amber-300" />
+                  <span>O'yinni Boshlash</span>
+                </button>
+              </>
+            )}
+
+            {gameState.phase !== 'lobby' && humanPlayersCount <= 1 && (
+              <button
+                type="button"
+                onClick={onAdvancePhase}
+                className="px-3.5 py-2 bg-[#ebe2d3] hover:bg-[#e1d5c1] dark:bg-zinc-900 dark:hover:bg-zinc-800 text-[#1f1916] dark:text-amber-200 font-bold text-xs rounded-xl border border-[#cfc0a8] dark:border-amber-500/30 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                title="Yakka o'ynayotganda keyingi bosqichga tez o'tish"
+              >
+                <FastForward className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>Keyingi faza</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onRestartGame}
+              className="px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              title="Xonadagi o'yinni qayta boshlash"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Restart</span>
+            </button>
+
+            {getPhaseHeader()}
+
+            {gameState.phase !== 'lobby' && (
+              <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-[#efe7d8] dark:bg-zinc-950 border border-[#cfc0a8] dark:border-red-500/40 text-red-700 dark:text-red-400 font-mono font-bold text-base shadow-inner">
+                <Clock className="w-4 h-4" />
+                <span>{gameState.timeRemaining}s</span>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Action Controls */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          {gameState.phase === 'lobby' && (
-            <>
-              <button
-                type="button"
-                onClick={onAddBots}
-                className="px-4 py-2.5 bg-[#ebe2d3] hover:bg-[#e1d5c1] dark:bg-zinc-900 dark:hover:bg-zinc-800 text-[#1f1916] dark:text-amber-200 font-bold text-xs rounded-xl border border-[#cfc0a8] dark:border-amber-500/30 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                title="Aqlli botlar qo'shish"
-              >
-                <Bot className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                <span>+5 Bot</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onStartGame}
-                className="px-5 py-2.5 bg-red-700 hover:bg-red-600 dark:bg-red-600 dark:hover:bg-red-500 text-white font-bold text-xs rounded-xl border border-amber-400/40 shadow-lg shadow-red-950/40 transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer"
-              >
-                <Play className="w-4 h-4 fill-current text-amber-300" />
-                <span>O'yinni Boshlash</span>
-              </button>
-            </>
-          )}
-
-          {gameState.phase !== 'lobby' && humanPlayersCount <= 1 && (
-            <button
-              type="button"
-              onClick={onAdvancePhase}
-              className="px-3.5 py-2 bg-[#ebe2d3] hover:bg-[#e1d5c1] dark:bg-zinc-900 dark:hover:bg-zinc-800 text-[#1f1916] dark:text-amber-200 font-bold text-xs rounded-xl border border-[#cfc0a8] dark:border-amber-500/30 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              title="Yakka o'ynayotganda keyingi bosqichga tez o'tish"
-            >
-              <FastForward className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              <span>Keyingi faza</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onRestartGame}
-            className="px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer"
-            title="Xonadagi o'yinni qayta boshlash"
+        {/* Invite Friends Bar (in Lobby for custom/private rooms) */}
+        {gameState.phase === 'lobby' && !gameState.isDefault && (
+          <form
+            onSubmit={handleInviteSubmit}
+            className="pt-3 border-t border-[#e0d4c0] dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center gap-2.5"
           >
-            <RotateCcw className="w-4 h-4" />
-            <span>Restart</span>
-          </button>
-
-          {getPhaseHeader()}
-
-          {gameState.phase !== 'lobby' && (
-            <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-[#efe7d8] dark:bg-zinc-950 border border-[#cfc0a8] dark:border-red-500/40 text-red-700 dark:text-red-400 font-mono font-bold text-base shadow-inner">
-              <Clock className="w-4 h-4" />
-              <span>{gameState.timeRemaining}s</span>
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#4b4037] dark:text-amber-300 shrink-0">
+              <UserPlus className="w-4 h-4 text-red-700 dark:text-amber-400" />
+              <span>Unikal nickname bilan taklif:</span>
             </div>
-          )}
-        </div>
+            <div className="flex flex-1 gap-2">
+              <input
+                type="text"
+                value={inviteNick}
+                onChange={(e) => setInviteNick(e.target.value)}
+                placeholder="Do'stingizning unikal taxallusi (masalan: Oyinchi_4821)"
+                maxLength={24}
+                className="flex-1 bg-[#efe7d8] dark:bg-zinc-900 border border-[#cfc0a8] dark:border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-[#1f1916] dark:text-white placeholder-[#7c6d61] dark:placeholder-zinc-500 focus:outline-none focus:border-amber-500"
+              />
+              <button
+                type="submit"
+                disabled={isInviting || !inviteNick.trim()}
+                className="px-4 py-1.5 rounded-xl bg-red-700 hover:bg-red-600 text-white text-xs font-bold disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                {isInviting ? '...' : 'Taklif qilish'}
+              </button>
+            </div>
+            {inviteStatus && (
+              <span
+                className={`text-xs font-semibold ${
+                  inviteStatus.ok
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-red-700 dark:text-red-400'
+                }`}
+              >
+                {inviteStatus.msg}
+              </span>
+            )}
+          </form>
+        )}
       </div>
 
       {/* Action Feedback Banner */}
@@ -457,7 +554,6 @@ export const GameRoomView: React.FC<GameRoomViewProps> = ({
                   {/* Context Action Buttons */}
                   {!isDead && !player.isDead && !isSelf && (
                     <div className="mt-3 w-full pt-2 border-t border-[#e0d4c0] dark:border-zinc-800/80 space-y-1">
-                      {/* Daytime voting: anyone can vote for anyone */}
                       {gameState.phase === 'day' && (
                         <button
                           type="button"
@@ -471,7 +567,6 @@ export const GameRoomView: React.FC<GameRoomViewProps> = ({
                         </button>
                       )}
 
-                      {/* Nighttime actions with strict team-protection rules */}
                       {gameState.phase === 'night' && userRole && (
                         <>
                           {userRole.id === 'KOMISSAR' && (
@@ -514,7 +609,6 @@ export const GameRoomView: React.FC<GameRoomViewProps> = ({
                             </button>
                           )}
 
-                          {/* Mafia & Don cannot kill fellow Mafia at night */}
                           {(userRole.id === 'MAFIA' || userRole.id === 'DON') &&
                             (isTeammateMafia ? (
                               <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 py-1">
@@ -615,7 +709,6 @@ export const GameRoomView: React.FC<GameRoomViewProps> = ({
               Jonli Chat
             </h3>
 
-            {/* Mafia Secret Chat Channel Toggle at Night */}
             {gameState.phase === 'night' && isMafiaUser && !isDead ? (
               <div className="flex items-center gap-1 bg-[#ebe2d3] dark:bg-zinc-900 p-0.5 rounded-lg border border-[#cfc0a8] dark:border-zinc-800">
                 <button
@@ -648,7 +741,6 @@ export const GameRoomView: React.FC<GameRoomViewProps> = ({
             )}
           </div>
 
-          {/* Chat Messages Feed (Includes compact inline events + user + mafia-secret bubbles) */}
           <div ref={chatScrollRef} className="flex-1 overflow-y-auto py-3 space-y-2.5 pr-1">
             {gameState.chat.length === 0 ? (
               <div className="text-center py-12 text-xs text-[#6f6054] dark:text-zinc-500">
@@ -717,7 +809,6 @@ export const GameRoomView: React.FC<GameRoomViewProps> = ({
             )}
           </div>
 
-          {/* Quick Phrase Chips */}
           {!isDead && (
             <div className="pt-2 pb-1.5 border-t border-[#e0d4c0] dark:border-zinc-800/80 flex gap-1.5 overflow-x-auto">
               {QUICK_PHRASES.map((phrase) => (
@@ -733,7 +824,6 @@ export const GameRoomView: React.FC<GameRoomViewProps> = ({
             </div>
           )}
 
-          {/* Chat Input */}
           <form onSubmit={handleChatSubmit} className="pt-2 flex gap-2">
             <input
               type="text"

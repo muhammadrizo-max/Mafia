@@ -36,6 +36,22 @@
         "isDefault": {
           "type": "boolean"
         },
+        "isPrivate": {
+          "type": "boolean"
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "invitedUsers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
         "creatorId": {
           "type": "string",
           "minLength": 1,
@@ -129,7 +145,7 @@
           "type": "number"
         }
       },
-      "required": ["id", "name", "numId", "roleKey", "isDead", "isUser"]
+      "required": ["id", "name", "numId", "roleKey", "isDead", "isUser", "joinedAt"]
     },
     "ChatMessage": {
       "title": "ChatMessage",
@@ -165,12 +181,40 @@
         }
       },
       "required": ["id", "sender", "text", "type", "timestamp"]
+    },
+    "NicknameClaim": {
+      "title": "NicknameClaim",
+      "description": "Global unique nickname registry so every player has a non-colliding handle for private room invites",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nick": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "number"
+        }
+      },
+      "required": ["id", "nick", "ownerId", "updatedAt"]
     }
   },
   "firestore": {
     "/rooms/{roomId}": {
       "schema": { "$ref": "#/entities/Room" },
-      "description": "Shared multiplayer Mafia rooms (6 protected default rooms + user-created rooms)"
+      "description": "Shared multiplayer Mafia rooms (6 protected default rooms + user-created public/private rooms)"
     },
     "/rooms/{roomId}/players/{playerId}": {
       "schema": { "$ref": "#/entities/RoomPlayer" },
@@ -179,6 +223,10 @@
     "/rooms/{roomId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Live chat and game event messages for the room"
+    },
+    "/nicknames/{nickId}": {
+      "schema": { "$ref": "#/entities/NicknameClaim" },
+      "description": "Unique global player nicknames for private room invitations"
     }
   }
 }

@@ -40,6 +40,9 @@ export interface RoomSummary {
   current_players_count: number;
   is_fast: boolean;
   isDefault: boolean;
+  isPrivate: boolean;
+  roomCode: string;
+  invitedUsers: string[];
   creatorId: string;
   phase: 'lobby' | 'night' | 'day';
 }
@@ -47,8 +50,11 @@ export interface RoomSummary {
 export interface GameState {
   roomId: string;
   roomName: string;
+  roomCode: string;
   isFast: boolean;
   isDefault: boolean;
+  isPrivate: boolean;
+  invitedUsers: string[];
   creatorId: string;
   phase: 'lobby' | 'night' | 'day';
   timeRemaining: number;

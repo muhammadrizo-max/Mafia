@@ -193,7 +193,7 @@ const rooms_db: Record<string, Room> = {
     is_fast: true,
     phase: "lobby",
     phase_end_time: 0,
-    duration_sec: 45,
+    duration_sec: 20,
     players: [],
     chat: [],
     night_actions: {},
@@ -210,7 +210,7 @@ const rooms_db: Record<string, Room> = {
     is_fast: true,
     phase: "lobby",
     phase_end_time: 0,
-    duration_sec: 45,
+    duration_sec: 20,
     players: [],
     chat: [],
     night_actions: {},
@@ -227,7 +227,7 @@ const rooms_db: Record<string, Room> = {
     is_fast: true,
     phase: "lobby",
     phase_end_time: 0,
-    duration_sec: 45,
+    duration_sec: 20,
     players: [],
     chat: [],
     night_actions: {},
@@ -244,7 +244,7 @@ const rooms_db: Record<string, Room> = {
     is_fast: false,
     phase: "lobby",
     phase_end_time: 0,
-    duration_sec: 60,
+    duration_sec: 30,
     players: [],
     chat: [],
     night_actions: {},
@@ -261,7 +261,7 @@ const rooms_db: Record<string, Room> = {
     is_fast: false,
     phase: "lobby",
     phase_end_time: 0,
-    duration_sec: 60,
+    duration_sec: 30,
     players: [],
     chat: [],
     night_actions: {},
@@ -278,7 +278,7 @@ const rooms_db: Record<string, Room> = {
     is_fast: false,
     phase: "lobby",
     phase_end_time: 0,
-    duration_sec: 60,
+    duration_sec: 30,
     players: [],
     chat: [],
     night_actions: {},
@@ -399,8 +399,8 @@ function processNightOutcomes(room: Room) {
   }
 
   room.phase = "day";
-  // Day duration: 60s fast, 90s standard
-  const duration = room.is_fast ? 60 : 90;
+  // Day duration: 25s fast, 45s standard
+  const duration = room.is_fast ? 25 : 45;
   room.phase_end_time = Math.floor(Date.now() / 1000) + duration;
   room.night_actions = {};
   room.votes = {};
@@ -489,8 +489,8 @@ function processDayOutcomes(room: Room) {
 
   if (!checkVictoryConditions(room)) {
     room.phase = "night";
-    // Night duration: 45s fast, 60s standard
-    const duration = room.is_fast ? 45 : 60;
+    // Night duration: 20s fast, 30s standard
+    const duration = room.is_fast ? 20 : 30;
     room.phase_end_time = Math.floor(Date.now() / 1000) + duration;
     room.votes = {};
     room.night_actions = {};
@@ -660,7 +660,7 @@ app.post("/api/rooms/create", (req, res) => {
     is_fast: isFast,
     phase: "lobby",
     phase_end_time: 0,
-    duration_sec: isFast ? 45 : 60,
+    duration_sec: isFast ? 20 : 30,
     players: [],
     chat: [],
     night_actions: {},
@@ -838,7 +838,7 @@ app.post("/api/game/start", (req, res) => {
   });
 
   room.phase = "night";
-  const duration = room.is_fast ? 45 : 60;
+  const duration = room.is_fast ? 20 : 30;
   room.phase_end_time = Math.floor(Date.now() / 1000) + duration;
   room.last_event = "O'yin boshlandi! Tun tushdi.";
 

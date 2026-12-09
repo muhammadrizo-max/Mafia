@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -11,6 +12,7 @@ import {
   runTransaction,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -26,6 +28,9 @@ interface FirestoreRoomDoc {
   players_count: number;
   is_fast: boolean;
   isDefault: boolean;
+  isPrivate?: boolean;
+  roomCode?: string;
+  invitedUsers?: string[];
   creatorId: string;
   phase: 'lobby' | 'night' | 'day';
   phase_end_time: number;
@@ -46,7 +51,14 @@ interface FirestorePlayerDoc {
   roleKey: string;
   isDead: boolean;
   isUser: boolean;
-  joinedAt?: number;
+  joinedAt: number;
+}
+
+interface NicknameClaimDoc {
+  id: string;
+  nick: string;
+  ownerId: string;
+  updatedAt: number;
 }
 
 const BOT_NAMES = [
@@ -69,8 +81,10 @@ const BOT_DAY_PHRASES_GENERAL = [
   "Tunda nima bo'lganini tahlil qilaylik.",
 ];
 
+// Restored timers: Fast = 20s night / 25s day, Standard = 30s night / 45s day
 const DEFAULT_ROOM_SPECS: Array<{
   id: string;
+  roomCode: string;
   name: string;
   type: 'fast' | 'standard';
   badge: string;
@@ -78,55 +92,121 @@ const DEFAULT_ROOM_SPECS: Array<{
   is_fast: boolean;
   duration_sec: number;
 }> = [
-  { id: 'room_fast_1', name: 'Tezkor Xona #1', type: 'fast', badge: '⚡ TEZKOR', max_players: 10, is_fast: true, duration_sec: 45 },
-  { id: 'room_fast_2', name: 'Tezkor Xona #2', type: 'fast', badge: '⚡ TEZKOR', max_players: 15, is_fast: true, duration_sec: 45 },
-  { id: 'room_fast_3', name: 'Tezkor Xona #3', type: 'fast', badge: '⚡ TEZKOR', max_players: 20, is_fast: true, duration_sec: 45 },
-  { id: 'room_std_1', name: 'Standart Xona #1', type: 'standard', badge: 'STANDART', max_players: 15, is_fast: false, duration_sec: 60 },
-  { id: 'room_std_2', name: 'Standart Xona #2', type: 'standard', badge: 'STANDART', max_players: 25, is_fast: false, duration_sec: 60 },
-  { id: 'room_std_3', name: 'Standart Xona #3', type: 'standard', badge: 'STANDART', max_players: 50, is_fast: false, duration_sec: 60 },
+  { id: 'room_fast_1', roomCode: 'FAST-1', name: 'Tezkor Xona #1', type: 'fast', badge: '⚡ TEZKOR', max_players: 10, is_fast: true, duration_sec: 20 },
+  { id: 'room_fast_2', roomCode: 'FAST-2', name: 'Tezkor Xona #2', type: 'fast', badge: '⚡ TEZKOR', max_players: 15, is_fast: true, duration_sec: 20 },
+  { id: 'room_fast_3', roomCode: 'FAST-3', name: 'Tezkor Xona #3', type: 'fast', badge: '⚡ TEZKOR', max_players: 20, is_fast: true, duration_sec: 20 },
+  { id: 'room_std_1', roomCode: 'STD-1', name: 'Standart Xona #1', type: 'standard', badge: 'STANDART', max_players: 15, is_fast: false, duration_sec: 30 },
+  { id: 'room_std_2', roomCode: 'STD-2', name: 'Standart Xona #2', type: 'standard', badge: 'STANDART', max_players: 25, is_fast: false, duration_sec: 30 },
+  { id: 'room_std_3', roomCode: 'STD-3', name: 'Standart Xona #3', type: 'standard', badge: 'STANDART', max_players: 50, is_fast: false, duration_sec: 30 },
 ];
 
-let defaultRoomsChecked = false;
+export function normalizeNicknameKey(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/['’`ʻ]/g, '')
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 28);
+  return cleaned.length >= 2 ? cleaned : '';
+}
+
+function generateUniqueCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `MAF-${suffix}`;
+}
+
+function mapRoomDocToSummary(r: FirestoreRoomDoc, docId: string): RoomSummary {
+  const id = r.id || docId;
+  return {
+    id,
+    name: r.name,
+    type: r.type,
+    badge: r.badge,
+    max_players: r.max_players,
+    current_players_count: r.players_count ?? 0,
+    is_fast: Boolean(r.is_fast),
+    isDefault: Boolean(r.isDefault),
+    isPrivate: Boolean(r.isPrivate),
+    roomCode: r.roomCode || id,
+    invitedUsers: Array.isArray(r.invitedUsers) ? r.invitedUsers : [],
+    creatorId: r.creatorId || 'system',
+    phase: r.phase || 'lobby',
+  };
+}
+
+let defaultRoomsPromise: Promise<void> | null = null;
 
 export async function ensureDefaultRooms(): Promise<void> {
-  if (defaultRoomsChecked) return;
-  defaultRoomsChecked = true;
+  if (defaultRoomsPromise) return defaultRoomsPromise;
 
-  for (const spec of DEFAULT_ROOM_SPECS) {
-    const roomRef = doc(db, 'rooms', spec.id);
-    try {
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(roomRef);
-        if (!snap.exists()) {
+  defaultRoomsPromise = (async () => {
+    for (const spec of DEFAULT_ROOM_SPECS) {
+      const roomRef = doc(db, 'rooms', spec.id);
+      try {
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(roomRef);
           const now = Math.floor(Date.now() / 1000);
-          const roomData: FirestoreRoomDoc = {
-            id: spec.id,
-            name: spec.name,
-            type: spec.type,
-            badge: spec.badge,
-            max_players: spec.max_players,
-            players_count: 0,
-            is_fast: spec.is_fast,
-            isDefault: true,
-            creatorId: 'system',
-            phase: 'lobby',
-            phase_end_time: 0,
-            duration_sec: spec.duration_sec,
-            last_event: '',
-            night_actions: {},
-            votes: {},
-            komissar_checked: {},
-            bot_last_tick: 0,
-            createdAt: now,
-            updatedAt: now,
-          };
-          tx.set(roomRef, roomData);
-        }
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `rooms/${spec.id}`);
+          if (!snap.exists()) {
+            const roomData: FirestoreRoomDoc = {
+              id: spec.id,
+              name: spec.name,
+              type: spec.type,
+              badge: spec.badge,
+              max_players: spec.max_players,
+              players_count: 0,
+              is_fast: spec.is_fast,
+              isDefault: true,
+              isPrivate: false,
+              roomCode: spec.roomCode,
+              invitedUsers: [],
+              creatorId: 'system',
+              phase: 'lobby',
+              phase_end_time: 0,
+              duration_sec: spec.duration_sec,
+              last_event: '',
+              night_actions: {},
+              votes: {},
+              komissar_checked: {},
+              bot_last_tick: 0,
+              createdAt: now,
+              updatedAt: now,
+            };
+            tx.set(roomRef, roomData);
+          } else {
+            const existing = snap.data() as FirestoreRoomDoc;
+            const patch: Partial<FirestoreRoomDoc> = {};
+            if (existing.duration_sec !== spec.duration_sec) {
+              patch.duration_sec = spec.duration_sec;
+            }
+            if (!existing.roomCode) {
+              patch.roomCode = spec.roomCode;
+            }
+            if (typeof existing.isPrivate !== 'boolean') {
+              patch.isPrivate = false;
+            }
+            if (!Array.isArray(existing.invitedUsers)) {
+              patch.invitedUsers = [];
+            }
+            if (Object.keys(patch).length > 0) {
+              patch.updatedAt = now;
+              tx.update(roomRef, patch);
+            }
+          }
+        });
+      } catch (error) {
+        console.warn(`Default room check failed for ${spec.id}:`, error);
+      }
     }
-  }
+  })().finally(() => {
+    defaultRoomsPromise = null;
+  });
+
+  return defaultRoomsPromise;
 }
 
 function makeMsgId(): string {
@@ -144,7 +224,6 @@ function computeMafiaAdvantage(players: FirestorePlayerDoc[], phase: string): nu
   if (mafiaCount === 0) return -1;
   if (citizenCount === 0) return 1;
 
-  // Balanced ratio is roughly 1 mafia per 2.5 citizens (~0.4)
   const ratio = mafiaCount / citizenCount;
   if (ratio >= 0.75) return Math.min(1, (ratio - 0.5) * 1.4);
   if (ratio <= 0.32) return Math.max(-1, (ratio - 0.42) * 2.2);
@@ -203,37 +282,132 @@ export const gameApi = {
     return ROLES_DATA;
   },
 
+  async ensureUniqueNickname(
+    userId: string,
+    preferredNick?: string
+  ): Promise<{ nick: string; nickKey: string }> {
+    const candidates: string[] = [];
+    if (preferredNick && preferredNick.trim().length >= 2) {
+      candidates.push(preferredNick.trim().slice(0, 24));
+    }
+    for (let i = 0; i < 8; i++) {
+      const randNum = Math.floor(1000 + Math.random() * 9000);
+      candidates.push(`Oyinchi_${randNum}`);
+    }
+
+    for (const candidate of candidates) {
+      const key = normalizeNicknameKey(candidate);
+      if (!key) continue;
+      const nickRef = doc(db, 'nicknames', key);
+      try {
+        const claimed = await runTransaction(db, async (tx) => {
+          const snap = await tx.get(nickRef);
+          if (!snap.exists()) {
+            const payload: NicknameClaimDoc = {
+              id: key,
+              nick: candidate,
+              ownerId: userId,
+              updatedAt: Date.now(),
+            };
+            tx.set(nickRef, payload);
+            return { nick: candidate, nickKey: key };
+          }
+          const data = snap.data() as NicknameClaimDoc;
+          if (data.ownerId === userId) {
+            return { nick: data.nick, nickKey: key };
+          }
+          return null;
+        });
+        if (claimed) return claimed;
+      } catch (err) {
+        console.warn('Nickname claim attempt skipped:', err);
+      }
+    }
+
+    const fallback = `Oyinchi_${userId.slice(-5)}`;
+    return { nick: fallback, nickKey: normalizeNicknameKey(fallback) || userId };
+  },
+
+  async claimNickname(
+    userId: string,
+    desiredNick: string,
+    previousNick?: string
+  ): Promise<{ success: boolean; nick?: string; nickKey?: string; error?: string }> {
+    const cleanNick = desiredNick.trim().slice(0, 24);
+    const newKey = normalizeNicknameKey(cleanNick);
+    if (!newKey || cleanNick.length < 3) {
+      return {
+        success: false,
+        error: "Taxallus kamida 3 ta harf yoki raqamdan iborat bo'lishi kerak.",
+      };
+    }
+
+    const newRef = doc(db, 'nicknames', newKey);
+    try {
+      const result = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(newRef);
+        if (snap.exists()) {
+          const data = snap.data() as NicknameClaimDoc;
+          if (data.ownerId !== userId) {
+            return {
+              success: false,
+              error: `"${cleanNick}" taxallusi allaqachon band! Boshqa unikal nom kiriting.`,
+            };
+          }
+        }
+        const payload: NicknameClaimDoc = {
+          id: newKey,
+          nick: cleanNick,
+          ownerId: userId,
+          updatedAt: Date.now(),
+        };
+        tx.set(newRef, payload);
+        return { success: true, nick: cleanNick, nickKey: newKey };
+      });
+
+      if (result.success && previousNick) {
+        const oldKey = normalizeNicknameKey(previousNick);
+        if (oldKey && oldKey !== newKey) {
+          try {
+            const oldRef = doc(db, 'nicknames', oldKey);
+            const oldSnap = await getDoc(oldRef);
+            if (oldSnap.exists() && (oldSnap.data() as NicknameClaimDoc).ownerId === userId) {
+              await deleteDoc(oldRef);
+            }
+          } catch {
+            // Non-critical cleanup
+          }
+        }
+      }
+
+      return result;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `nicknames/${newKey}`);
+    }
+  },
+
   subscribeRooms(
     onRooms: (rooms: RoomSummary[]) => void,
     onError?: (err: unknown) => void
   ): () => void {
-    const q = query(collection(db, 'rooms'), limit(50));
+    // Must match firestore.rules `allow list: if resource.data.max_players >= 5;`
+    const q = query(
+      collection(db, 'rooms'),
+      where('max_players', '>=', 5),
+      limit(50)
+    );
     const unsub = onSnapshot(
       q,
       (snapshot) => {
-        const list: RoomSummary[] = snapshot.docs.map((d) => {
-          const r = d.data() as FirestoreRoomDoc;
-          return {
-            id: r.id || d.id,
-            name: r.name,
-            type: r.type,
-            badge: r.badge,
-            max_players: r.max_players,
-            current_players_count: r.players_count ?? 0,
-            is_fast: Boolean(r.is_fast),
-            isDefault: Boolean(r.isDefault),
-            creatorId: r.creatorId || 'system',
-            phase: r.phase || 'lobby',
-          };
-        });
+        const list: RoomSummary[] = snapshot.docs.map((d) =>
+          mapRoomDocToSummary(d.data() as FirestoreRoomDoc, d.id)
+        );
 
-        // Sort: Default Fast #1..3, Default Std #1..3, then Custom rooms newest first
         list.sort((a, b) => {
           if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
           return a.id.localeCompare(b.id);
         });
 
-        // Seed defaults if missing
         const existingIds = new Set(list.map((r) => r.id));
         if (DEFAULT_ROOM_SPECS.some((spec) => !existingIds.has(spec.id))) {
           ensureDefaultRooms().catch(console.error);
@@ -247,6 +421,31 @@ export const gameApi = {
       }
     );
     return unsub;
+  },
+
+  async findRoomByCode(codeOrId: string): Promise<{ success: boolean; room?: RoomSummary; error?: string }> {
+    const raw = codeOrId.trim();
+    if (!raw) return { success: false, error: 'Xona ID yoki nomini kiriting' };
+
+    const candidates = Array.from(new Set([raw, raw.toUpperCase()])).filter((c) =>
+      /^[a-zA-Z0-9_-]{2,64}$/.test(c)
+    );
+
+    for (const candidate of candidates) {
+      try {
+        const snap = await getDoc(doc(db, 'rooms', candidate));
+        if (snap.exists()) {
+          return {
+            success: true,
+            room: mapRoomDocToSummary(snap.data() as FirestoreRoomDoc, snap.id),
+          };
+        }
+      } catch (err) {
+        console.warn('Room code lookup failed:', err);
+      }
+    }
+
+    return { success: false, error: `"${raw}" unikal ID bo'yicha xona topilmadi` };
   },
 
   subscribeGameRoom(
@@ -269,7 +468,6 @@ export const gameApi = {
       const userRoleKey = userPlayer ? userPlayer.roleKey : null;
       const userTeam = userRoleKey && ROLES_DATA[userRoleKey] ? ROLES_DATA[userRoleKey].team : null;
 
-      // Komissar & Serjant know each other; Mafia team members know each other
       const isPoliceTeam = userRoleKey === 'KOMISSAR' || userRoleKey === 'SERJANT';
 
       const maskedPlayers: Player[] = latestPlayers.map((p) => {
@@ -294,7 +492,6 @@ export const gameApi = {
         };
       });
 
-      // Filter mafia-chat messages so only Mafia team sees them
       const visibleChat = latestMessages.filter((m) => {
         if (m.type === 'mafia-chat') {
           return userTeam === 'mafia';
@@ -302,7 +499,6 @@ export const gameApi = {
         return true;
       });
 
-      // Determine user's currently selected target for visual highlight
       let selectedTargetId: string | null = null;
       if (latestRoom.phase === 'day') {
         selectedTargetId = latestRoom.votes?.[userId] || null;
@@ -320,8 +516,11 @@ export const gameApi = {
       onState({
         roomId: latestRoom.id,
         roomName: latestRoom.name,
+        roomCode: latestRoom.roomCode || latestRoom.id,
         isFast: Boolean(latestRoom.is_fast),
         isDefault: Boolean(latestRoom.isDefault),
+        isPrivate: Boolean(latestRoom.isPrivate),
+        invitedUsers: Array.isArray(latestRoom.invitedUsers) ? latestRoom.invitedUsers : [],
         creatorId: latestRoom.creatorId || 'system',
         phase: latestRoom.phase,
         timeRemaining,
@@ -350,7 +549,7 @@ export const gameApi = {
 
     const playersPath = `rooms/${roomId}/players`;
     const unsubPlayers = onSnapshot(
-      query(collection(db, 'rooms', roomId, 'players'), limit(50)),
+      query(collection(db, 'rooms', roomId, 'players'), where('joinedAt', '>=', 0), limit(50)),
       (snap) => {
         latestPlayers = snap.docs.map((d) => d.data() as FirestorePlayerDoc);
         latestPlayers.sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
@@ -361,7 +560,12 @@ export const gameApi = {
 
     const messagesPath = `rooms/${roomId}/messages`;
     const unsubMessages = onSnapshot(
-      query(collection(db, 'rooms', roomId, 'messages'), orderBy('timestamp', 'asc'), limit(60)),
+      query(
+        collection(db, 'rooms', roomId, 'messages'),
+        where('timestamp', '>=', 0),
+        orderBy('timestamp', 'asc'),
+        limit(60)
+      ),
       (snap) => {
         latestMessages = snap.docs.map((d) => d.data() as ChatMessage);
         emit();
@@ -380,54 +584,123 @@ export const gameApi = {
     name: string,
     maxPlayers: number,
     type: string,
-    creatorId: string
+    creatorId: string,
+    isPrivate = false,
+    invitedNicks: string[] = []
   ): Promise<{ success: boolean; room?: RoomSummary }> {
     const clampedMax = Math.max(5, Math.min(50, Number(maxPlayers) || 10));
     const isFast = type === 'fast';
-    const newId = `custom_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
     const now = Math.floor(Date.now() / 1000);
 
-    const roomDoc: FirestoreRoomDoc = {
-      id: newId,
-      name: (name.trim() || 'Maxsus Mafiya Xonasi').slice(0, 50),
-      type: isFast ? 'fast' : 'public',
-      badge: isFast ? '⚡ TEZKOR' : 'MAXSUS',
-      max_players: clampedMax,
-      players_count: 0,
-      is_fast: isFast,
-      isDefault: false,
-      creatorId,
-      phase: 'lobby',
-      phase_end_time: 0,
-      duration_sec: isFast ? 45 : 60,
-      last_event: '',
-      night_actions: {},
-      votes: {},
-      komissar_checked: {},
-      bot_last_tick: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
+    const normalizedInvited = Array.from(
+      new Set(invitedNicks.map((n) => normalizeNicknameKey(n)).filter(Boolean))
+    ).slice(0, 30);
+
+    let allocatedId = generateUniqueCode();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const candidateId = generateUniqueCode();
+      const roomRef = doc(db, 'rooms', candidateId);
+
+      const roomDoc: FirestoreRoomDoc = {
+        id: candidateId,
+        name: (name.trim() || 'Maxsus Mafiya Xonasi').slice(0, 50),
+        type: isFast ? 'fast' : 'public',
+        badge: isFast ? '⚡ TEZKOR' : isPrivate ? '🔒 MAXFIY' : 'OMMAVIY',
+        max_players: clampedMax,
+        players_count: 0,
+        is_fast: isFast,
+        isDefault: false,
+        isPrivate: Boolean(isPrivate),
+        roomCode: candidateId,
+        invitedUsers: normalizedInvited,
+        creatorId,
+        phase: 'lobby',
+        phase_end_time: 0,
+        duration_sec: isFast ? 20 : 30,
+        last_event: '',
+        night_actions: {},
+        votes: {},
+        komissar_checked: {},
+        bot_last_tick: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      try {
+        const created = await runTransaction(db, async (tx) => {
+          const existing = await tx.get(roomRef);
+          if (existing.exists()) return false;
+          tx.set(roomRef, roomDoc);
+          return true;
+        });
+
+        if (created) {
+          allocatedId = candidateId;
+          return {
+            success: true,
+            room: mapRoomDocToSummary(roomDoc, allocatedId),
+          };
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `rooms/${candidateId}`);
+      }
+    }
+
+    return { success: false };
+  },
+
+  async inviteUserToRoom(
+    roomId: string,
+    nicknameInput: string
+  ): Promise<{ success: boolean; invitedNick?: string; error?: string }> {
+    const cleanInput = nicknameInput.trim();
+    const key = normalizeNicknameKey(cleanInput);
+    if (!key) {
+      return { success: false, error: "To'g'ri unikal nickname kiriting." };
+    }
 
     try {
-      await setDoc(doc(db, 'rooms', newId), roomDoc);
-      return {
-        success: true,
-        room: {
-          id: roomDoc.id,
-          name: roomDoc.name,
-          type: roomDoc.type,
-          badge: roomDoc.badge,
-          max_players: roomDoc.max_players,
-          current_players_count: 0,
-          is_fast: roomDoc.is_fast,
-          isDefault: false,
-          creatorId,
-          phase: 'lobby',
-        },
-      };
+      const nickSnap = await getDoc(doc(db, 'nicknames', key));
+      if (!nickSnap.exists()) {
+        return {
+          success: false,
+          error: `"${cleanInput}" nomli foydalanuvchi topilmadi. Do'stingiz saytga kirib o'z taxallusini olgan bo'lishi kerak.`,
+        };
+      }
+
+      const nickData = nickSnap.data() as NicknameClaimDoc;
+      const roomRef = doc(db, 'rooms', roomId);
+      const roomSnap = await getDoc(roomRef);
+      if (!roomSnap.exists()) {
+        return { success: false, error: 'Xona topilmadi.' };
+      }
+
+      const roomData = roomSnap.data() as FirestoreRoomDoc;
+      const currentInvited = Array.isArray(roomData.invitedUsers) ? roomData.invitedUsers : [];
+      if (currentInvited.includes(key)) {
+        return { success: false, error: `${nickData.nick} allaqachon taklif qilingan.` };
+      }
+      if (currentInvited.length >= 30) {
+        return { success: false, error: "Maksimal 30 ta o'yinchi taklif qilish mumkin." };
+      }
+
+      await updateDoc(roomRef, {
+        invitedUsers: arrayUnion(key),
+        updatedAt: Math.floor(Date.now() / 1000),
+      });
+
+      const msgId = makeMsgId();
+      await setDoc(doc(db, 'rooms', roomId, 'messages', msgId), {
+        id: msgId,
+        sender: 'Tizim',
+        text: `📩 ${nickData.nick} xonaga taklif qilindi!`,
+        type: 'system',
+        timestamp: Date.now() / 1000,
+      });
+
+      return { success: true, invitedNick: nickData.nick };
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `rooms/${newId}`);
+      handleFirestoreError(error, OperationType.UPDATE, `rooms/${roomId}`);
     }
   },
 
@@ -479,7 +752,6 @@ export const gameApi = {
             timestamp: Date.now() / 1000,
           });
         } else {
-          // Update display name if player changed nickname
           const existing = playerSnap.data() as FirestorePlayerDoc;
           if (existing.name !== cleanName) {
             tx.update(playerRef, { name: cleanName });
@@ -500,7 +772,9 @@ export const gameApi = {
       if (!roomSnap.exists()) return;
       const room = roomSnap.data() as FirestoreRoomDoc;
 
-      const playersSnap = await getDocs(query(collection(db, 'rooms', roomId, 'players'), limit(50)));
+      const playersSnap = await getDocs(
+        query(collection(db, 'rooms', roomId, 'players'), where('joinedAt', '>=', 0), limit(50))
+      );
       const existingPlayers = playersSnap.docs.map((d) => d.data() as FirestorePlayerDoc);
       const existingNames = new Set(existingPlayers.map((p) => p.name));
 
@@ -552,7 +826,9 @@ export const gameApi = {
       if (!roomSnap.exists()) return;
       const room = roomSnap.data() as FirestoreRoomDoc;
 
-      const playersSnap = await getDocs(query(collection(db, 'rooms', roomId, 'players'), limit(50)));
+      const playersSnap = await getDocs(
+        query(collection(db, 'rooms', roomId, 'players'), where('joinedAt', '>=', 0), limit(50))
+      );
       const players = playersSnap.docs.map((d) => d.data() as FirestorePlayerDoc);
       if (players.length < 1) return;
 
@@ -576,7 +852,6 @@ export const gameApi = {
         while (rolesToAssign.length < N) rolesToAssign.push('CITIZEN');
       }
 
-      // Shuffle roles fairly
       for (let i = rolesToAssign.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [rolesToAssign[i], rolesToAssign[j]] = [rolesToAssign[j], rolesToAssign[i]];
@@ -591,10 +866,12 @@ export const gameApi = {
       });
 
       const now = Math.floor(Date.now() / 1000);
-      const duration = room.is_fast ? 45 : 60;
+      // Fast Night: 20s, Standard Night: 30s
+      const duration = room.is_fast ? 20 : 30;
       batch.update(roomRef, {
         phase: 'night',
         phase_end_time: now + duration,
+        duration_sec: duration,
         last_event: "O'yin boshlandi! Tun tushdi.",
         night_actions: {},
         votes: {},
@@ -616,7 +893,7 @@ export const gameApi = {
       batch.set(doc(db, 'rooms', roomId, 'messages', m2), {
         id: m2,
         sender: 'Tizim',
-        text: '🌙 Shaharga tun tushdi. Maxsus rollar tungi harakatini bajarsin.',
+        text: `🌙 Shaharga tun tushdi (${duration} soniya). Maxsus rollar tungi harakatini bajarsin.`,
         type: 'night-action',
         timestamp: Date.now() / 1000 + 0.01,
       });
@@ -630,7 +907,9 @@ export const gameApi = {
   async restartGame(roomId: string): Promise<void> {
     const roomRef = doc(db, 'rooms', roomId);
     try {
-      const playersSnap = await getDocs(query(collection(db, 'rooms', roomId, 'players'), limit(50)));
+      const playersSnap = await getDocs(
+        query(collection(db, 'rooms', roomId, 'players'), where('joinedAt', '>=', 0), limit(50))
+      );
       const batch = writeBatch(db);
 
       playersSnap.docs.forEach((d) => {
@@ -671,7 +950,9 @@ export const gameApi = {
     actionType: string
   ): Promise<string | undefined> {
     const roomRef = doc(db, 'rooms', roomId);
-    const playersSnap = await getDocs(query(collection(db, 'rooms', roomId, 'players'), limit(50)));
+    const playersSnap = await getDocs(
+      query(collection(db, 'rooms', roomId, 'players'), where('joinedAt', '>=', 0), limit(50))
+    );
     const players = playersSnap.docs.map((d) => d.data() as FirestorePlayerDoc);
 
     const user = players.find((p) => p.id === userId);
@@ -684,7 +965,6 @@ export const gameApi = {
       return "❌ Halok bo'lgan o'yinchiga harakat qilib bo'lmaydi.";
     }
 
-    // Strict Night Rules
     const userTeam = ROLES_DATA[user.roleKey]?.team;
     const targetTeam = ROLES_DATA[target.roleKey]?.team;
 
@@ -846,7 +1126,9 @@ export const gameApi = {
     const roomRef = doc(db, 'rooms', roomId);
     const playerRef = doc(db, 'rooms', roomId, 'players', userId);
     try {
-      const playersSnap = await getDocs(query(collection(db, 'rooms', roomId, 'players'), limit(50)));
+      const playersSnap = await getDocs(
+        query(collection(db, 'rooms', roomId, 'players'), where('joinedAt', '>=', 0), limit(50))
+      );
       const remainingHumans = playersSnap.docs
         .map((d) => d.data() as FirestorePlayerDoc)
         .filter((p) => p.id !== userId && p.isUser);
@@ -855,7 +1137,6 @@ export const gameApi = {
       batch.delete(playerRef);
 
       if (remainingHumans.length === 0) {
-        // No humans left -> reset room to clean lobby
         playersSnap.docs.forEach((d) => {
           if (d.id !== userId) batch.delete(d.ref);
         });
@@ -896,8 +1177,12 @@ export const gameApi = {
         return { success: false, error: "Faqat o'zingiz yaratgan xonani o'chira olasiz!" };
       }
 
-      const playersSnap = await getDocs(query(collection(db, 'rooms', roomId, 'players'), limit(50)));
-      const msgsSnap = await getDocs(query(collection(db, 'rooms', roomId, 'messages'), limit(100)));
+      const playersSnap = await getDocs(
+        query(collection(db, 'rooms', roomId, 'players'), where('joinedAt', '>=', 0), limit(50))
+      );
+      const msgsSnap = await getDocs(
+        query(collection(db, 'rooms', roomId, 'messages'), where('timestamp', '>=', 0), limit(100))
+      );
 
       const batch = writeBatch(db);
       playersSnap.docs.forEach((d) => batch.delete(d.ref));
@@ -911,18 +1196,18 @@ export const gameApi = {
     }
   },
 
-  // Periodic room clock + smart bot engine (called safely via transaction)
   async tickRoom(roomId: string, forceAdvance = false): Promise<void> {
     const roomRef = doc(db, 'rooms', roomId);
     const now = Math.floor(Date.now() / 1000);
 
     try {
-      const playersSnap = await getDocs(query(collection(db, 'rooms', roomId, 'players'), limit(50)));
+      const playersSnap = await getDocs(
+        query(collection(db, 'rooms', roomId, 'players'), where('joinedAt', '>=', 0), limit(50))
+      );
       const players = playersSnap.docs.map((d) => d.data() as FirestorePlayerDoc);
       const alivePlayers = players.filter((p) => !p.isDead);
       const aliveBots = alivePlayers.filter((p) => !p.isUser);
 
-      // Step 1: Smart Bot AI actions (runs inside transaction every >= 4 seconds)
       const pendingBotMessages: ChatMessage[] = [];
 
       await runTransaction(db, async (tx) => {
@@ -933,7 +1218,7 @@ export const gameApi = {
 
         const lastTick = room.bot_last_tick || 0;
         const shouldRunBots =
-          aliveBots.length > 0 && (forceAdvance || now - lastTick >= 4 || now >= room.phase_end_time);
+          aliveBots.length > 0 && (forceAdvance || now - lastTick >= 3 || now >= room.phase_end_time);
 
         if (!shouldRunBots) return;
 
@@ -942,12 +1227,10 @@ export const gameApi = {
         const nextChecked = { ...(room.komissar_checked || {}) };
 
         if (room.phase === 'night') {
-          // Mafia bots choose 1 non-mafia target
           const mafiaBots = aliveBots.filter((b) => ROLES_DATA[b.roleKey]?.team === 'mafia');
           if (mafiaBots.length > 0 && !nextActions['DON_KILL'] && !nextActions['MAFIA_KILL']) {
             const validTargets = alivePlayers.filter((p) => ROLES_DATA[p.roleKey]?.team !== 'mafia');
             if (validTargets.length > 0) {
-              // Prefer non-random realistic pick
               const chosen = validTargets[Math.floor(Math.random() * validTargets.length)];
               const hasDon = mafiaBots.some((b) => b.roleKey === 'DON');
               nextActions[hasDon ? 'DON_KILL' : 'MAFIA_KILL'] = chosen.id;
@@ -955,7 +1238,6 @@ export const gameApi = {
             }
           }
 
-          // Advokat bot protects a mafia teammate
           const advokatBot = aliveBots.find((b) => b.roleKey === 'ADVOKAT');
           if (advokatBot && !nextActions['ADVOKAT_DEFEND']) {
             const mafiaAllies = alivePlayers.filter((p) => ROLES_DATA[p.roleKey]?.team === 'mafia');
@@ -964,7 +1246,6 @@ export const gameApi = {
             }
           }
 
-          // Komissar bot checks or shoots confirmed mafia (never shoots Serjant)
           const komissarBot = aliveBots.find((b) => b.roleKey === 'KOMISSAR');
           if (komissarBot && !nextActions['KOMISSAR_SHOOT']) {
             const confirmedMafiaId = Object.entries(nextChecked).find(
@@ -987,7 +1268,6 @@ export const gameApi = {
             }
           }
 
-          // Doctor bot heals (balanced ~70% active heal so Mafia kills aren't blocked every round in small rooms)
           const doctorBot = aliveBots.find((b) => b.roleKey === 'DOKTOR');
           if (doctorBot && !nextActions['DOCTOR_HEAL'] && Math.random() < 0.75) {
             const healTarget = alivePlayers[Math.floor(Math.random() * alivePlayers.length)];
@@ -995,7 +1275,6 @@ export const gameApi = {
             nextActions['DOCTOR_USER_ID'] = doctorBot.id;
           }
 
-          // Manyak bot attacks
           const manyakBot = aliveBots.find((b) => b.roleKey === 'MANYK');
           if (manyakBot && !nextActions['MANYK_KILL']) {
             const targets = alivePlayers.filter((p) => p.id !== manyakBot.id);
@@ -1005,18 +1284,16 @@ export const gameApi = {
             }
           }
         } else if (room.phase === 'day') {
-          // Gradual human-like discussion and consensus building
           const unvotedBots = aliveBots.filter((b) => !nextVotes[b.id]);
           const botsToAct = forceAdvance ? unvotedBots : unvotedBots.slice(0, 1);
 
           for (const bot of botsToAct) {
-            // Check if Komissar bot knows a mafia
             const knownMafia =
               bot.roleKey === 'KOMISSAR'
                 ? alivePlayers.find((p) => nextChecked[p.id] === 'mafia')
                 : undefined;
 
-            let target: Player | FirestorePlayerDoc | undefined = knownMafia;
+            let target: FirestorePlayerDoc | undefined = knownMafia;
             if (!target) {
               const botIsMafia = ROLES_DATA[bot.roleKey]?.team === 'mafia';
               const candidates = alivePlayers.filter((p) => {
@@ -1024,7 +1301,6 @@ export const gameApi = {
                 if (botIsMafia && ROLES_DATA[p.roleKey]?.team === 'mafia') return false;
                 return true;
               });
-              // Follow existing suspicion 60% of the time so votes converge realistically
               const alreadyVotedIds = Object.values(nextVotes).filter((vid) =>
                 candidates.some((c) => c.id === vid)
               );
@@ -1076,9 +1352,8 @@ export const gameApi = {
         await setDoc(doc(db, 'rooms', roomId, 'messages', m.id), m);
       }
 
-      // Step 2: Phase Transition if timer expired (or forced by solo player)
-      const outcomePlayers = new Map<string, boolean>(); // playerId -> isDead
-      const promotedPlayers = new Map<string, string>(); // playerId -> new roleKey
+      const outcomePlayers = new Map<string, boolean>();
+      const promotedPlayers = new Map<string, string>();
       const postMessages: ChatMessage[] = [];
 
       await runTransaction(db, async (tx) => {
@@ -1110,7 +1385,6 @@ export const gameApi = {
             }
           }
 
-          // Terrorist suicide bomb counter-kill
           for (const kid of Array.from(killedIds)) {
             const victim = players.find((p) => p.id === kid);
             if (victim?.roleKey === 'TERORIST') {
@@ -1132,7 +1406,6 @@ export const gameApi = {
             return p;
           });
 
-          // Serjant auto-promotion if Komissar died
           const komissarDied = updatedPlayers.some((p) => p.roleKey === 'KOMISSAR' && killedIds.has(p.id));
           if (komissarDied) {
             const aliveSerjant = updatedPlayers.find((p) => p.roleKey === 'SERJANT' && !p.isDead);
@@ -1149,7 +1422,8 @@ export const gameApi = {
             }
           }
 
-          const dayDuration = room.is_fast ? 60 : 90;
+          // Restored timers: Fast Day = 25s, Standard Day = 45s
+          const dayDuration = room.is_fast ? 25 : 45;
           let nextPhase: 'lobby' | 'day' = 'day';
           let nextEnd = now + dayDuration;
           let lastEvent = '';
@@ -1159,7 +1433,7 @@ export const gameApi = {
             postMessages.unshift({
               id: makeMsgId() + '_sun',
               sender: 'Tizim',
-              text: `☀️ Quyosh chiqdi. Tunda halok bo'ldi: ${killedNames.join(', ')}`,
+              text: `☀️ Quyosh chiqdi (${dayDuration} soniya). Tunda halok bo'ldi: ${killedNames.join(', ')}`,
               type: 'system',
               timestamp: Date.now() / 1000,
             });
@@ -1168,7 +1442,7 @@ export const gameApi = {
             postMessages.unshift({
               id: makeMsgId() + '_sun',
               sender: 'Tizim',
-              text: "☀️ Quyosh chiqdi. Tunda hech kim zarar ko'rmadi!",
+              text: `☀️ Quyosh chiqdi (${dayDuration} soniya). Tunda hech kim zarar ko'rmadi!`,
               type: 'system',
               timestamp: Date.now() / 1000,
             });
@@ -1218,8 +1492,10 @@ export const gameApi = {
               ? players.find((p) => p.id === topIds[0] && !p.isDead) || null
               : null;
 
+          // Restored timers: Fast Night = 20s, Standard Night = 30s
+          const nightDuration = room.is_fast ? 20 : 30;
           let nextPhase: 'lobby' | 'night' = 'night';
-          let nextEnd = now + (room.is_fast ? 45 : 60);
+          let nextEnd = now + nightDuration;
           let lastEvent = '';
           let updatedPlayers = players;
 
@@ -1282,7 +1558,7 @@ export const gameApi = {
                 postMessages.push({
                   id: makeMsgId() + '_night',
                   sender: 'Tizim',
-                  text: '🌙 Shaharga qayta tun tushdi. Maxsus rollar tungi tanlovni amalga oshirsin.',
+                  text: `🌙 Shaharga qayta tun tushdi (${nightDuration} soniya). Maxsus rollar tungi tanlovni amalga oshirsin.`,
                   type: 'night-action',
                   timestamp: Date.now() / 1000 + 0.05,
                 });
@@ -1300,7 +1576,7 @@ export const gameApi = {
             postMessages.push({
               id: makeMsgId() + '_night',
               sender: 'Tizim',
-              text: '🌙 Shaharga qayta tun tushdi. Maxsus rollar tungi tanlovni amalga oshirsin.',
+              text: `🌙 Shaharga qayta tun tushdi (${nightDuration} soniya). Maxsus rollar tungi tanlovni amalga oshirsin.`,
               type: 'night-action',
               timestamp: Date.now() / 1000 + 0.05,
             });
@@ -1317,7 +1593,6 @@ export const gameApi = {
         }
       });
 
-      // Apply player state changes & post transition messages outside transaction
       if (outcomePlayers.size > 0 || promotedPlayers.size > 0 || postMessages.length > 0) {
         const batch = writeBatch(db);
         outcomePlayers.forEach((dead, pid) => {
