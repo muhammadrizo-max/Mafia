@@ -69,14 +69,13 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
     };
     window.addEventListener('resize', handleResize);
 
-    // Dark Mode Particles: Rain, Puddle Ripples, Cigar Smoke
-    const rainDrops: RainDrop[] = Array.from({ length: 145 }, () => ({
+    const rainDrops: RainDrop[] = Array.from({ length: 155 }, () => ({
       x: Math.random() * (width + 200),
       y: Math.random() * height,
-      length: 14 + Math.random() * 24,
-      speed: 10 + Math.random() * 11,
-      opacity: 0.14 + Math.random() * 0.28,
-      width: 0.8 + Math.random() * 0.9,
+      length: 14 + Math.random() * 26,
+      speed: 11 + Math.random() * 11,
+      opacity: 0.2 + Math.random() * 0.34,
+      width: 0.9 + Math.random() * 0.9,
     }));
 
     const ripples: Ripple[] = [];
@@ -84,26 +83,25 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
     let lightningAlpha = 0;
     let nextLightningTick = 320;
 
-    // Light Mode Particles: Slow-Motion Sparks, Bullet Tracers, Gunsmoke, Dust Motes
-    const slowSparks: SlowMoSpark[] = Array.from({ length: 42 }, () => ({
-      x: width * (0.35 + Math.random() * 0.42),
-      y: height * (0.38 + Math.random() * 0.18),
-      vx: (Math.random() > 0.5 ? 1 : -1) * (0.12 + Math.random() * 0.28),
+    const slowSparks: SlowMoSpark[] = Array.from({ length: 48 }, () => ({
+      x: width * (0.38 + Math.random() * 0.42),
+      y: height * (0.36 + Math.random() * 0.2),
+      vx: (Math.random() > 0.5 ? 1 : -1) * (0.14 + Math.random() * 0.3),
       vy: (Math.random() - 0.5) * 0.14,
-      size: 1.2 + Math.random() * 2.4,
-      opacity: 0.35 + Math.random() * 0.5,
-      isCrimson: Math.random() < 0.28,
+      size: 1.4 + Math.random() * 2.6,
+      opacity: 0.45 + Math.random() * 0.5,
+      isCrimson: Math.random() < 0.3,
       life: Math.random() * 200,
       maxLife: 180 + Math.random() * 180,
     }));
 
-    const dustMotes = Array.from({ length: 36 }, () => ({
+    const dustMotes = Array.from({ length: 34 }, () => ({
       x: Math.random() * width,
       y: Math.random() * height,
       vx: 0.06 + Math.random() * 0.1,
       vy: -0.04 + Math.random() * 0.08,
       r: 1 + Math.random() * 2.2,
-      opacity: 0.18 + Math.random() * 0.3,
+      opacity: 0.25 + Math.random() * 0.3,
     }));
 
     let frameCount = 0;
@@ -114,10 +112,9 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
       ctx.clearRect(0, 0, width, height);
 
       if (theme === 'dark') {
-        // Subtle occasional distant lightning glow
         if (!prefersReducedMotion) {
           if (frameCount >= nextLightningTick) {
-            lightningAlpha = 0.14;
+            lightningAlpha = 0.13;
             nextLightningTick = frameCount + 420 + Math.floor(Math.random() * 480);
           }
           if (lightningAlpha > 0.002) {
@@ -127,16 +124,15 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
           }
         }
 
-        // Continuous Cigar Smoke rising gently from the mafioso's cigar region
-        if (!prefersReducedMotion && frameCount % 6 === 0 && smokeWisps.length < 48) {
+        if (!prefersReducedMotion && frameCount % 5 === 0 && smokeWisps.length < 52) {
           smokeWisps.push({
             x: width * 0.565 + (Math.random() - 0.5) * 14,
             y: height * 0.44 + (Math.random() - 0.5) * 8,
             vx: 0.25 + Math.random() * 0.35,
             vy: -(0.55 + Math.random() * 0.5),
             radius: 7 + Math.random() * 6,
-            maxRadius: 36 + Math.random() * 28,
-            opacity: 0.16 + Math.random() * 0.1,
+            maxRadius: 38 + Math.random() * 30,
+            opacity: 0.2 + Math.random() * 0.12,
             age: 0,
             maxAge: 130 + Math.random() * 70,
             phase: Math.random() * Math.PI * 2,
@@ -157,19 +153,18 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
           const alpha = s.opacity * (1 - progress) * Math.min(1, progress * 4);
 
           const grad = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.radius);
-          grad.addColorStop(0, `rgba(225, 225, 232, ${alpha})`);
-          grad.addColorStop(0.55, `rgba(180, 185, 198, ${alpha * 0.45})`);
-          grad.addColorStop(1, 'rgba(180, 185, 198, 0)');
+          grad.addColorStop(0, `rgba(235, 235, 242, ${alpha})`);
+          grad.addColorStop(0.55, `rgba(190, 195, 210, ${alpha * 0.45})`);
+          grad.addColorStop(1, 'rgba(190, 195, 210, 0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
           ctx.fill();
         }
 
-        // Continuous Falling Rain Streaks
         ctx.lineCap = 'round';
         for (const drop of rainDrops) {
-          ctx.strokeStyle = `rgba(203, 213, 225, ${drop.opacity})`;
+          ctx.strokeStyle = `rgba(215, 225, 240, ${drop.opacity})`;
           ctx.lineWidth = drop.width;
           ctx.beginPath();
           ctx.moveTo(drop.x, drop.y);
@@ -181,14 +176,13 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
             drop.y += drop.speed;
 
             if (drop.y > height) {
-              // Spawn occasional puddle ripple near bottom
-              if (Math.random() < 0.18 && ripples.length < 24) {
+              if (Math.random() < 0.2 && ripples.length < 26) {
                 ripples.push({
                   x: drop.x,
                   y: height * (0.8 + Math.random() * 0.18),
                   radius: 1.5,
                   maxRadius: 10 + Math.random() * 14,
-                  opacity: 0.26,
+                  opacity: 0.32,
                 });
               }
               drop.y = -drop.length - Math.random() * 80;
@@ -200,7 +194,6 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
           }
         }
 
-        // Ground Rain Ripples
         for (let i = ripples.length - 1; i >= 0; i--) {
           const r = ripples[i];
           r.radius += 0.45;
@@ -209,14 +202,13 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
             ripples.splice(i, 1);
             continue;
           }
-          ctx.strokeStyle = `rgba(251, 191, 36, ${r.opacity * 0.7})`;
-          ctx.lineWidth = 0.9;
+          ctx.strokeStyle = `rgba(251, 191, 36, ${r.opacity * 0.8})`;
+          ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.ellipse(r.x, r.y, r.radius, r.radius * 0.34, 0, 0, Math.PI * 2);
           ctx.stroke();
         }
       } else {
-        // LIGHT MODE: Slow-Motion Standoff Gunsmoke, Bullet Sparks & Sun Dust Motes
         if (!prefersReducedMotion && frameCount % 14 === 0 && smokeWisps.length < 36) {
           const fromLeft = Math.random() > 0.45;
           smokeWisps.push({
@@ -226,7 +218,7 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
             vy: -(0.1 + Math.random() * 0.15),
             radius: 10 + Math.random() * 8,
             maxRadius: 48 + Math.random() * 34,
-            opacity: 0.14 + Math.random() * 0.08,
+            opacity: 0.18 + Math.random() * 0.1,
             age: 0,
             maxAge: 220 + Math.random() * 100,
             phase: Math.random() * Math.PI * 2,
@@ -248,15 +240,14 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
 
           const grad = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.radius);
           grad.addColorStop(0, `rgba(255, 248, 235, ${alpha})`);
-          grad.addColorStop(0.5, `rgba(214, 198, 175, ${alpha * 0.55})`);
-          grad.addColorStop(1, 'rgba(214, 198, 175, 0)');
+          grad.addColorStop(0.5, `rgba(225, 208, 185, ${alpha * 0.55})`);
+          grad.addColorStop(1, 'rgba(225, 208, 185, 0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
           ctx.fill();
         }
 
-        // Slow-motion bullet sparks & glowing tracers
         for (const sp of slowSparks) {
           if (!prefersReducedMotion) {
             sp.x += sp.vx;
@@ -277,18 +268,16 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
           ctx.arc(sp.x, sp.y, sp.size, 0, Math.PI * 2);
           ctx.fill();
 
-          // Subtle slow-motion tracer tail
           ctx.strokeStyle = sp.isCrimson
-            ? `rgba(220, 38, 38, ${alpha * 0.45})`
-            : `rgba(251, 191, 36, ${alpha * 0.5})`;
-          ctx.lineWidth = sp.size * 0.7;
+            ? `rgba(220, 38, 38, ${alpha * 0.55})`
+            : `rgba(251, 191, 36, ${alpha * 0.6})`;
+          ctx.lineWidth = sp.size * 0.75;
           ctx.beginPath();
           ctx.moveTo(sp.x, sp.y);
-          ctx.lineTo(sp.x - sp.vx * 18, sp.y - sp.vy * 18);
+          ctx.lineTo(sp.x - sp.vx * 20, sp.y - sp.vy * 20);
           ctx.stroke();
         }
 
-        // Warm golden sunlit dust motes
         for (const mote of dustMotes) {
           if (!prefersReducedMotion) {
             mote.x += mote.vx;
@@ -297,7 +286,7 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
             if (mote.y < -10) mote.y = height + 10;
             if (mote.y > height + 10) mote.y = -10;
           }
-          ctx.fillStyle = `rgba(217, 169, 78, ${mote.opacity})`;
+          ctx.fillStyle = `rgba(245, 185, 66, ${mote.opacity})`;
           ctx.beginPath();
           ctx.arc(mote.x, mote.y, mote.r, 0, Math.PI * 2);
           ctx.fill();
@@ -319,7 +308,7 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
 
   return (
     <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden" aria-hidden="true">
-      {/* Dark Mode Scene: Rainy Street Cafe Mafioso with Cigar & Holstered Pistol */}
+      {/* Dark Mode Scene: Rainy Street Cafe Mafioso */}
       <img
         src="/assets/images/mafia_dark_rain_bg.jpg"
         alt=""
@@ -328,7 +317,7 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
         }`}
       />
 
-      {/* Light Mode Scene: Sunlit Vintage Street Slow-Motion Gunfight */}
+      {/* Light Mode Scene: Sunlit Vintage Street Slow-Motion Gunfight (crisp & vivid) */}
       <img
         src="/assets/images/mafia_light_standoff_bg.jpg"
         alt=""
@@ -337,16 +326,16 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
         }`}
       />
 
-      {/* Continuous Particle Canvas (Rain + Smoke in Dark / Slow-Motion Sparks + Gunsmoke in Light) */}
+      {/* Continuous Particle Canvas */}
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Measured Readability & Brand Scrim (Black-Red-Gold Dark / Warm Vintage Parchment Light) */}
+      {/* Crisp Atmospheric Edge Vignette (preserves full background clarity in both modes) */}
       {theme === 'dark' ? (
         <div
           className="absolute inset-0"
           style={{
             background:
-              'radial-gradient(circle at 70% 25%, rgba(127, 29, 29, 0.24) 0%, rgba(9, 9, 11, 0.72) 55%, rgba(9, 9, 11, 0.88) 100%)',
+              'linear-gradient(90deg, rgba(9,9,11,0.58) 0%, rgba(9,9,11,0.18) 45%, rgba(9,9,11,0.28) 100%), linear-gradient(180deg, rgba(9,9,11,0.25) 0%, rgba(9,9,11,0.12) 45%, rgba(9,9,11,0.68) 100%)',
           }}
         />
       ) : (
@@ -354,7 +343,7 @@ export const AtmosphericBackground: React.FC<AtmosphericBackgroundProps> = ({ th
           className="absolute inset-0"
           style={{
             background:
-              'linear-gradient(180deg, rgba(244, 239, 230, 0.78) 0%, rgba(236, 226, 209, 0.68) 48%, rgba(226, 213, 192, 0.84) 100%)',
+              'linear-gradient(90deg, rgba(244,236,222,0.34) 0%, rgba(244,236,222,0.04) 48%, rgba(28,20,16,0.1) 100%), linear-gradient(180deg, rgba(248,242,232,0.22) 0%, rgba(248,242,232,0.02) 45%, rgba(240,230,212,0.42) 100%)',
           }}
         />
       )}

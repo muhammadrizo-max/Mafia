@@ -5,9 +5,10 @@ import { GameRoomView } from './components/GameRoomView';
 import { RolesModal } from './components/RolesModal';
 import { CreateRoomModal } from './components/CreateRoomModal';
 import { AtmosphericBackground } from './components/AtmosphericBackground';
+import { GameSkyBackground } from './components/GameSkyBackground';
 import { RoomSummary, GameState, Role } from './types';
 import { ROLES_DATA } from './data/roles';
-import { gameApi } from './services/gameApi';
+import { gameApi, ensureDefaultRooms } from './services/gameApi';
 import { soundEngine } from './utils/sound';
 import { AlertCircle, X } from 'lucide-react';
 
@@ -36,16 +37,25 @@ export default function App() {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [gameState, setGameState] = useState<GameState | null>(null);
-  const [roles, setRoles] = useState<Record<string, Role>>(ROLES_DATA);
+  const [roles] = useState<Record<string, Role>>(ROLES_DATA);
 
   const [isRolesOpen, setIsRolesOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [isLoadingRooms, setIsLoadingRooms] = useState(false);
+  const [isLoadingRooms, setIsLoadingRooms] = useState(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
+  // Inside a game room, Day/Night phase drives the visual theme; in Lobby, user's Dark/Light choice drives it
+  const inGameRoom = Boolean(activeRoomId && gameState);
+  const effectiveDark = inGameRoom
+    ? gameState?.phase !== 'day'
+    : theme === 'dark';
+
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    document.documentElement.classList.toggle('dark', effectiveDark);
+  }, [effectiveDark]);
+
+  useEffect(() => {
     localStorage.setItem('mafia_theme', theme);
   }, [theme]);
 
@@ -57,72 +67,72 @@ export default function App() {
     soundEngine.enabled = soundEnabled;
   }, [soundEnabled]);
 
-  // Load Roles (bundled immediately + sync with API if present)
+  // Seed default 6 rooms once & subscribe to real-time shared rooms in Firestore
   useEffect(() => {
-    gameApi.getRoles().then((loadedRoles) => {
-      if (loadedRoles && Object.keys(loadedRoles).length > 0) {
-        setRoles(loadedRoles);
+    ensureDefaultRooms().catch(console.error);
+    const unsub = gameApi.subscribeRooms(
+      (list) => {
+        setRooms(list);
+        setIsLoadingRooms(false);
+      },
+      () => {
+        setIsLoadingRooms(false);
+        setErrorBanner("Xonalar ro'yxatini yuklashda xatolik yuz berdi.");
       }
-    });
+    );
+    return () => unsub();
   }, []);
 
-  // Fetch Rooms
-  const fetchRooms = useCallback(async () => {
-    setIsLoadingRooms(true);
-    try {
-      const list = await gameApi.getRooms();
-      setRooms(list);
-    } catch (err) {
-      console.error('Fetch rooms error:', err);
-    } finally {
-      setIsLoadingRooms(false);
-    }
-  }, []);
-
+  // Real-time subscription to the active Game Room
   useEffect(() => {
     if (!activeRoomId) {
-      fetchRooms();
-      const timer = setInterval(fetchRooms, 4000);
-      return () => clearInterval(timer);
+      setGameState(null);
+      return;
     }
-  }, [activeRoomId, fetchRooms]);
 
-  // Poll Game State when in room
-  const refreshActiveGameState = useCallback(
-    async (roomId: string) => {
-      const state = await gameApi.getGameState(roomId, userId);
-      if (!state) {
+    const unsub = gameApi.subscribeGameRoom(
+      activeRoomId,
+      userId,
+      (state) => {
+        setGameState(state);
+      },
+      () => {
         setActiveRoomId(null);
         setGameState(null);
-        return;
       }
-      setGameState(state);
-    },
-    [userId]
-  );
+    );
 
+    return () => unsub();
+  }, [activeRoomId, userId]);
+
+  // Local 1s countdown smooth ticker + room clock / smart bot tick
   useEffect(() => {
     if (!activeRoomId) return;
 
-    refreshActiveGameState(activeRoomId);
-    const interval = setInterval(() => {
-      refreshActiveGameState(activeRoomId);
+    const timer = setInterval(() => {
+      setGameState((prev) => {
+        if (!prev || prev.phase === 'lobby' || prev.timeRemaining <= 0) return prev;
+        return { ...prev, timeRemaining: Math.max(0, prev.timeRemaining - 1) };
+      });
+      gameApi.tickRoom(activeRoomId, false).catch(console.error);
     }, 1000);
 
-    return () => clearInterval(interval);
-  }, [activeRoomId, refreshActiveGameState]);
+    return () => clearInterval(timer);
+  }, [activeRoomId]);
 
-  // Join Room Handler
+  const handleRefreshRooms = useCallback(() => {
+    setIsLoadingRooms(true);
+    ensureDefaultRooms().finally(() => {
+      setTimeout(() => setIsLoadingRooms(false), 350);
+    });
+  }, []);
+
   const handleJoinRoom = async (roomId: string) => {
     setErrorBanner(null);
     try {
       const data = await gameApi.joinRoom(roomId, userId, userName);
       if (data.success) {
         setActiveRoomId(roomId);
-        const state = await gameApi.getGameState(roomId, userId);
-        if (state) {
-          setGameState(state);
-        }
       } else {
         setErrorBanner(data.error || "Xonaga kirib bo'lmadi");
       }
@@ -132,11 +142,10 @@ export default function App() {
     }
   };
 
-  // Create Room Handler -> creates room AND immediately enters it
   const handleCreateRoom = async (name: string, maxPlayers: number, type: string) => {
     setErrorBanner(null);
     try {
-      const data = await gameApi.createRoom(name, maxPlayers, type);
+      const data = await gameApi.createRoom(name, maxPlayers, type, userId);
       if (data.success && data.room) {
         await handleJoinRoom(data.room.id);
       } else {
@@ -148,79 +157,79 @@ export default function App() {
     }
   };
 
-  // Send Action Handler
   const handleSendAction = async (targetId: string, actionType: string) => {
     if (!activeRoomId) return;
-    const msg = await gameApi.sendAction(activeRoomId, userId, targetId, actionType);
-    await refreshActiveGameState(activeRoomId);
-    return msg;
+    return await gameApi.sendAction(activeRoomId, userId, targetId, actionType);
   };
 
-  // Send Chat Message Handler
-  const handleSendMessage = async (text: string) => {
+  const handleSendMessage = async (text: string, channel: 'public' | 'mafia' = 'public') => {
     if (!activeRoomId) return;
-    await gameApi.sendMessage(activeRoomId, userId, text);
-    await refreshActiveGameState(activeRoomId);
+    await gameApi.sendMessage(activeRoomId, userId, text, channel);
   };
 
-  // Leave Room Handler
   const handleLeaveRoom = async () => {
-    if (activeRoomId) {
-      await gameApi.leaveRoom(activeRoomId, userId);
-    }
+    const leavingId = activeRoomId;
     setActiveRoomId(null);
     setGameState(null);
-    fetchRooms();
-  };
-
-  // Delete Room Handler
-  const handleDeleteRoom = async (roomId: string) => {
-    const ok = await gameApi.deleteRoom(roomId);
-    if (ok) {
-      fetchRooms();
+    if (leavingId) {
+      await gameApi.leaveRoom(leavingId, userId);
     }
   };
 
-  // Start Game Handler
+  const handleDeleteRoom = async (roomId: string) => {
+    setErrorBanner(null);
+    const res = await gameApi.deleteRoom(roomId, userId);
+    if (!res.success && res.error) {
+      setErrorBanner(res.error);
+    }
+  };
+
   const handleStartGame = async () => {
     if (!activeRoomId) return;
     await gameApi.startGame(activeRoomId);
-    await refreshActiveGameState(activeRoomId);
   };
 
-  // Restart Game Handler
   const handleRestartGame = async () => {
     if (!activeRoomId) return;
     await gameApi.restartGame(activeRoomId);
-    await refreshActiveGameState(activeRoomId);
   };
 
-  // Add Bots Handler
   const handleAddBots = async () => {
     if (!activeRoomId) return;
     await gameApi.addBots(activeRoomId, 5);
-    await refreshActiveGameState(activeRoomId);
+  };
+
+  const handleAdvancePhase = async () => {
+    if (!activeRoomId) return;
+    await gameApi.tickRoom(activeRoomId, true);
   };
 
   return (
     <div className="relative min-h-screen text-[#1f1916] dark:text-zinc-100 selection:bg-red-700 selection:text-white">
-      {/* Animated Full-Screen Atmospheric Background */}
-      <AtmosphericBackground theme={theme} />
+      {/* Lobby uses Cafe Noir / Slow-Mo Standoff; Active Game Room uses Dedicated Day/Night Animated Sky */}
+      {inGameRoom && gameState ? (
+        <GameSkyBackground
+          phase={gameState.phase}
+          mafiaAdvantage={gameState.mafiaAdvantage}
+        />
+      ) : (
+        <AtmosphericBackground theme={theme} />
+      )}
 
       <div className="relative z-10 min-h-screen flex flex-col">
-        {/* Top Navigation */}
         <Navbar
           userName={userName}
           setUserName={setUserName}
           onOpenRoles={() => setIsRolesOpen(true)}
           theme={theme}
           onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          inGameRoom={inGameRoom}
+          gamePhase={gameState?.phase}
         />
 
-        {/* Inline Error Notification */}
         {errorBanner && (
           <div className="max-w-7xl mx-auto w-full px-4 pt-4">
-            <div className="p-3.5 rounded-xl bg-red-950/90 border border-red-600 text-red-100 text-xs font-semibold flex items-center justify-between gap-3 shadow-lg">
+            <div className="p-3.5 rounded-xl bg-red-950/92 border border-red-600 text-red-100 text-xs font-semibold flex items-center justify-between gap-3 shadow-lg">
               <div className="flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>{errorBanner}</span>
@@ -237,9 +246,8 @@ export default function App() {
           </div>
         )}
 
-        {/* Main View Area */}
         <main className="flex-1 pb-12">
-          {activeRoomId && gameState ? (
+          {inGameRoom && gameState ? (
             <GameRoomView
               gameState={gameState}
               userId={userId}
@@ -251,20 +259,21 @@ export default function App() {
               onStartGame={handleStartGame}
               onRestartGame={handleRestartGame}
               onAddBots={handleAddBots}
+              onAdvancePhase={handleAdvancePhase}
             />
           ) : (
             <LobbyView
               rooms={rooms}
+              userId={userId}
               onJoinRoom={handleJoinRoom}
               onOpenCreateModal={() => setIsCreateOpen(true)}
               onDeleteRoom={handleDeleteRoom}
-              onRefresh={fetchRooms}
+              onRefresh={handleRefreshRooms}
               isLoading={isLoadingRooms}
             />
           )}
         </main>
 
-        {/* Modals */}
         <RolesModal
           isOpen={isRolesOpen}
           onClose={() => setIsRolesOpen(false)}

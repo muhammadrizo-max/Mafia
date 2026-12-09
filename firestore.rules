@@ -1,0 +1,142 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Startup connectivity check document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+        'id', 'name', 'type', 'badge', 'max_players', 'players_count',
+        'is_fast', 'isDefault', 'creatorId', 'phase', 'phase_end_time',
+        'duration_sec', 'last_event', 'night_actions', 'votes'
+      ])
+      && data.keys().hasOnly([
+        'id', 'name', 'type', 'badge', 'max_players', 'players_count',
+        'is_fast', 'isDefault', 'creatorId', 'phase', 'phase_end_time',
+        'duration_sec', 'last_event', 'night_actions', 'votes',
+        'komissar_checked', 'bot_last_tick', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.id == roomId
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 50
+      && data.type in ['fast', 'standard', 'public']
+      && data.badge is string && data.badge.size() >= 1 && data.badge.size() <= 24
+      && data.max_players is number && data.max_players >= 5 && data.max_players <= 50
+      && data.players_count is number && data.players_count >= 0 && data.players_count <= 50
+      && data.is_fast is bool
+      && data.isDefault is bool
+      && isValidId(data.creatorId)
+      && data.phase in ['lobby', 'night', 'day']
+      && data.phase_end_time is number && data.phase_end_time >= 0
+      && data.duration_sec is number && data.duration_sec >= 15 && data.duration_sec <= 180
+      && data.last_event is string && data.last_event.size() <= 240
+      && data.night_actions is map && data.night_actions.size() <= 20
+      && data.votes is map && data.votes.size() <= 50
+      && (!('komissar_checked' in data) || (data.komissar_checked is map && data.komissar_checked.size() <= 50))
+      && (!('bot_last_tick' in data) || data.bot_last_tick is number)
+      && (!('createdAt' in data) || data.createdAt is number)
+      && (!('updatedAt' in data) || data.updatedAt is number);
+    }
+
+    function isValidPlayer(data, playerId) {
+      return data.keys().hasAll(['id', 'name', 'numId', 'roleKey', 'isDead', 'isUser'])
+      && data.keys().hasOnly(['id', 'name', 'numId', 'roleKey', 'isDead', 'isUser', 'joinedAt'])
+      && isValidId(data.id)
+      && data.id == playerId
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 32
+      && data.numId is string && data.numId.size() >= 2 && data.numId.size() <= 12
+      && data.roleKey is string && data.roleKey.size() >= 2 && data.roleKey.size() <= 24
+      && data.isDead is bool
+      && data.isUser is bool
+      && (!('joinedAt' in data) || data.joinedAt is number);
+    }
+
+    function isValidMessage(data, messageId) {
+      return data.keys().hasAll(['id', 'sender', 'text', 'type', 'timestamp'])
+      && data.keys().hasOnly(['id', 'sender', 'senderId', 'text', 'type', 'timestamp'])
+      && isValidId(data.id)
+      && data.id == messageId
+      && data.sender is string && data.sender.size() >= 1 && data.sender.size() <= 40
+      && (!('senderId' in data) || (data.senderId is string && data.senderId.size() <= 64))
+      && data.text is string && data.text.size() >= 1 && data.text.size() <= 400
+      && data.type in ['system', 'user', 'night-action', 'mafia-chat']
+      && data.timestamp is number;
+    }
+
+    match /rooms/{roomId} {
+      // Public multiplayer rooms contain no PII; list is bounded by client limit(50)
+      allow get: if isValidId(roomId);
+      allow list: if resource.data.max_players >= 5;
+
+      allow create: if isValidId(roomId)
+        && isValidRoom(incoming(), roomId);
+
+      allow update: if isValidId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().id == existing().id
+        && incoming().isDefault == existing().isDefault
+        && incoming().creatorId == existing().creatorId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'players_count', 'phase', 'phase_end_time', 'last_event',
+          'night_actions', 'votes', 'komissar_checked', 'bot_last_tick', 'updatedAt'
+        ]);
+
+      // Default rooms can NEVER be deleted; only non-default rooms can be deleted
+      allow delete: if isValidId(roomId)
+        && existing().isDefault == false;
+
+      match /players/{playerId} {
+        allow get: if isValidId(roomId) && isValidId(playerId);
+        allow list: if isValidId(roomId) && resource.data.name is string;
+
+        allow create: if isValidId(roomId)
+          && isValidId(playerId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && isValidPlayer(incoming(), playerId);
+
+        allow update: if isValidId(roomId)
+          && isValidId(playerId)
+          && isValidPlayer(incoming(), playerId)
+          && incoming().id == existing().id
+          && incoming().isUser == existing().isUser
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roleKey', 'isDead']);
+
+        allow delete: if isValidId(roomId) && isValidId(playerId);
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidId(roomId) && isValidId(messageId);
+        allow list: if isValidId(roomId) && resource.data.timestamp is number;
+
+        allow create: if isValidId(roomId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && isValidMessage(incoming(), messageId);
+
+        allow update: if false;
+        allow delete: if isValidId(roomId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+      }
+    }
+  }
+}

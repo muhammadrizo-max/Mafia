@@ -1,0 +1,184 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Room",
+      "description": "Multiplayer Mafia game room state shared across devices",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "type": {
+          "type": "string",
+          "enum": ["fast", "standard", "public"]
+        },
+        "badge": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "max_players": {
+          "type": "number"
+        },
+        "players_count": {
+          "type": "number"
+        },
+        "is_fast": {
+          "type": "boolean"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "creatorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["lobby", "night", "day"]
+        },
+        "phase_end_time": {
+          "type": "number"
+        },
+        "duration_sec": {
+          "type": "number"
+        },
+        "last_event": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "night_actions": {
+          "type": "object"
+        },
+        "votes": {
+          "type": "object"
+        },
+        "komissar_checked": {
+          "type": "object"
+        },
+        "bot_last_tick": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "badge",
+        "max_players",
+        "players_count",
+        "is_fast",
+        "isDefault",
+        "creatorId",
+        "phase",
+        "phase_end_time",
+        "duration_sec",
+        "last_event",
+        "night_actions",
+        "votes"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "A human or bot participant inside a Mafia room",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "numId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 12
+        },
+        "roleKey": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "isDead": {
+          "type": "boolean"
+        },
+        "isUser": {
+          "type": "boolean"
+        },
+        "joinedAt": {
+          "type": "number"
+        }
+      },
+      "required": ["id", "name", "numId", "roleKey", "isDead", "isUser"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Public, system, or Mafia-only chat message in a room",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sender": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "senderId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "type": {
+          "type": "string",
+          "enum": ["system", "user", "night-action", "mafia-chat"]
+        },
+        "timestamp": {
+          "type": "number"
+        }
+      },
+      "required": ["id", "sender", "text", "type", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Shared multiplayer Mafia rooms (6 protected default rooms + user-created rooms)"
+    },
+    "/rooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Players currently participating in the room"
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Live chat and game event messages for the room"
+    }
+  }
+}

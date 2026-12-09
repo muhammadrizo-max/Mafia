@@ -713,6 +713,9 @@ app.post("/api/rooms/delete", (req, res) => {
   if (!roomId || !rooms_db[roomId]) {
     return res.status(404).json({ error: "Xona topilmadi" });
   }
+  if (roomId.startsWith("room_fast_") || roomId.startsWith("room_std_")) {
+    return res.status(403).json({ error: "Default xonalarni o'chirib bo'lmaydi" });
+  }
   delete rooms_db[roomId];
   res.json({ success: true, message: "Xona muvaffaqiyatli o'chirildi" });
 });
@@ -894,6 +897,9 @@ app.post("/api/game/action", (req, res) => {
         timestamp: Date.now() / 1000
       });
     } else if (actionType === "komissar_shoot" && target) {
+      if (target.roleKey === "SERJANT") {
+        return res.status(400).json({ error: "Komissar tunda Serjantni ota olmaydi!" });
+      }
       room.night_actions["KOMISSAR_SHOOT"] = targetId;
       res_msg = `Siz ${target.name} ga qarata o't ochdingiz.`;
     } else if (actionType === "doctor_heal" && target) {
@@ -901,6 +907,9 @@ app.post("/api/game/action", (req, res) => {
       room.night_actions["DOCTOR_USER_ID"] = userId;
       res_msg = `Siz ${target.name} ni davolashingizni belgiladingiz.`;
     } else if ((actionType === "mafia_kill" || actionType === "don_kill") && target) {
+      if (ROLES[target.roleKey]?.team === "mafia") {
+        return res.status(400).json({ error: "Mafiya tunda o'z sheriklarini o'ldira olmaydi!" });
+      }
       room.night_actions["MAFIA_KILL"] = targetId;
       res_msg = `Mafiya qurboni: ${target.name}`;
     } else if (actionType === "manyak_kill" && target) {

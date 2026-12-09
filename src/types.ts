@@ -14,6 +14,7 @@ export interface Player {
   isDead: boolean;
   isUser: boolean;
   role: {
+    id?: string;
     name: string;
     icon: string;
     team: string;
@@ -24,8 +25,9 @@ export interface Player {
 export interface ChatMessage {
   id: string;
   sender: string;
+  senderId?: string;
   text: string;
-  type: 'system' | 'user' | 'night-action';
+  type: 'system' | 'user' | 'night-action' | 'mafia-chat';
   timestamp: number;
 }
 
@@ -37,6 +39,8 @@ export interface RoomSummary {
   max_players: number;
   current_players_count: number;
   is_fast: boolean;
+  isDefault: boolean;
+  creatorId: string;
   phase: 'lobby' | 'night' | 'day';
 }
 
@@ -44,10 +48,14 @@ export interface GameState {
   roomId: string;
   roomName: string;
   isFast: boolean;
+  isDefault: boolean;
+  creatorId: string;
   phase: 'lobby' | 'night' | 'day';
   timeRemaining: number;
   lastEvent: string;
   players: Player[];
   chat: ChatMessage[];
   userRole: Role | null;
+  selectedTargetId: string | null;
+  mafiaAdvantage: number; // -1 (Citizens dominating) to +1 (Mafia dominating)
 }
