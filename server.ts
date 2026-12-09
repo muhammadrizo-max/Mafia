@@ -188,7 +188,41 @@ const rooms_db: Record<string, Room> = {
     name: "Tezkor Xona #1",
     type: "fast",
     badge: "⚡ TEZKOR",
+    max_players: 10,
+    current_players_count: 0,
+    is_fast: true,
+    phase: "lobby",
+    phase_end_time: 0,
+    duration_sec: 45,
+    players: [],
+    chat: [],
+    night_actions: {},
+    votes: {},
+    last_event: ""
+  },
+  room_fast_2: {
+    id: "room_fast_2",
+    name: "Tezkor Xona #2",
+    type: "fast",
+    badge: "⚡ TEZKOR",
     max_players: 15,
+    current_players_count: 0,
+    is_fast: true,
+    phase: "lobby",
+    phase_end_time: 0,
+    duration_sec: 45,
+    players: [],
+    chat: [],
+    night_actions: {},
+    votes: {},
+    last_event: ""
+  },
+  room_fast_3: {
+    id: "room_fast_3",
+    name: "Tezkor Xona #3",
+    type: "fast",
+    badge: "⚡ TEZKOR",
+    max_players: 20,
     current_players_count: 0,
     is_fast: true,
     phase: "lobby",
@@ -205,7 +239,7 @@ const rooms_db: Record<string, Room> = {
     name: "Standart Xona #1",
     type: "standard",
     badge: "STANDART",
-    max_players: 20,
+    max_players: 15,
     current_players_count: 0,
     is_fast: false,
     phase: "lobby",
@@ -222,7 +256,7 @@ const rooms_db: Record<string, Room> = {
     name: "Standart Xona #2",
     type: "standard",
     badge: "STANDART",
-    max_players: 30,
+    max_players: 25,
     current_players_count: 0,
     is_fast: false,
     phase: "lobby",
@@ -471,12 +505,62 @@ function processDayOutcomes(room: Room) {
   }
 }
 
+function runBotActions(room: Room) {
+  const aliveBots = room.players.filter(p => !p.isUser && !p.isDead);
+  const aliveAll = room.players.filter(p => !p.isDead);
+  if (aliveBots.length === 0 || aliveAll.length < 2) return;
+
+  if (room.phase === "night") {
+    for (const bot of aliveBots) {
+      if ((bot.roleKey === "DON" || bot.roleKey === "MAFIA") && !room.night_actions["MAFIA_KILL"]) {
+        const targets = aliveAll.filter(p => ROLES[p.roleKey]?.team !== "mafia");
+        if (targets.length > 0) {
+          room.night_actions["MAFIA_KILL"] = targets[Math.floor(Math.random() * targets.length)].id;
+        }
+      } else if (bot.roleKey === "DOKTOR" && !room.night_actions["DOCTOR_HEAL"]) {
+        const target = aliveAll[Math.floor(Math.random() * aliveAll.length)];
+        room.night_actions["DOCTOR_HEAL"] = target.id;
+        room.night_actions["DOCTOR_USER_ID"] = bot.id;
+      } else if (bot.roleKey === "MANYK" && !room.night_actions["MANYK_KILL"]) {
+        const targets = aliveAll.filter(p => p.id !== bot.id);
+        if (targets.length > 0) {
+          room.night_actions["MANYK_KILL"] = targets[Math.floor(Math.random() * targets.length)].id;
+        }
+      }
+    }
+  } else if (room.phase === "day") {
+    for (const bot of aliveBots) {
+      if (!room.votes[bot.id] && Math.random() < 0.35) {
+        const targets = aliveAll.filter(p => p.id !== bot.id);
+        if (targets.length > 0) {
+          const target = targets[Math.floor(Math.random() * targets.length)];
+          room.votes[bot.id] = target.id;
+          if (Math.random() < 0.4) {
+            const phrase = BOT_PHRASES_DAY[Math.floor(Math.random() * BOT_PHRASES_DAY.length)].replace("{name}", target.name);
+            room.chat.push({
+              id: Math.random().toString(36).substring(2),
+              sender: bot.name,
+              text: phrase,
+              type: "user",
+              timestamp: Date.now() / 1000
+            });
+          }
+        }
+      }
+    }
+  }
+}
+
 // Timer loop for rooms
 setInterval(() => {
   const now = Math.floor(Date.now() / 1000);
   for (const room of Object.values(rooms_db)) {
     if ((room.phase === "night" || room.phase === "day") && room.phase_end_time > 0) {
+      if (now >= room.phase_end_time - 3 && now < room.phase_end_time) {
+        runBotActions(room);
+      }
       if (now >= room.phase_end_time) {
+        runBotActions(room);
         if (room.phase === "night") {
           processNightOutcomes(room);
         } else if (room.phase === "day") {
@@ -563,19 +647,20 @@ app.get("/api/game/state", (req, res) => {
 app.post("/api/rooms/create", (req, res) => {
   const { name = "Maxsus Xona", type = "public", max_players = 10 } = req.body || {};
   const clamped_max = Math.max(5, Math.min(50, Number(max_players) || 10));
+  const isFast = type === "fast";
 
   const new_id = `custom_${Math.random().toString(36).substring(2, 8)}`;
   const new_room: Room = {
     id: new_id,
     name: name,
     type: type,
-    badge: "CUSTOM",
+    badge: isFast ? "⚡ TEZKOR" : "MAXSUS",
     max_players: clamped_max,
-    current_players_count: 1,
-    is_fast: false,
+    current_players_count: 0,
+    is_fast: isFast,
     phase: "lobby",
     phase_end_time: 0,
-    duration_sec: 45,
+    duration_sec: isFast ? 45 : 60,
     players: [],
     chat: [],
     night_actions: {},
@@ -585,6 +670,42 @@ app.post("/api/rooms/create", (req, res) => {
 
   rooms_db[new_id] = new_room;
   res.json({ success: true, room: new_room });
+});
+
+app.post("/api/rooms/add-bots", (req, res) => {
+  const { roomId, count = 5 } = req.body || {};
+  if (!roomId || !rooms_db[roomId]) {
+    return res.status(404).json({ error: "Xona topilmadi" });
+  }
+  const room = rooms_db[roomId];
+  const existingNames = new Set(room.players.map(p => p.name));
+  const availableNames = BOT_NAMES.filter(n => !existingNames.has(n));
+  const allRoleKeys = Object.keys(ROLES);
+  const toAdd = Math.min(count, Math.max(0, room.max_players - room.players.length), availableNames.length);
+
+  for (let i = 0; i < toAdd; i++) {
+    const botName = availableNames[i];
+    const numId = `#${Math.floor(1000 + Math.random() * 9000)}`;
+    room.players.push({
+      id: `bot_${Math.random().toString(36).substring(2, 8)}`,
+      name: botName,
+      numId,
+      roleKey: allRoleKeys[Math.floor(Math.random() * allRoleKeys.length)],
+      isDead: false,
+      isUser: false
+    });
+  }
+  room.current_players_count = room.players.length;
+  if (toAdd > 0) {
+    room.chat.push({
+      id: Math.random().toString(36).substring(2),
+      sender: "Tizim",
+      text: `🤖 Xonaga ${toAdd} ta bot qo'shildi.`,
+      type: "system",
+      timestamp: Date.now() / 1000
+    });
+  }
+  res.json({ success: true, added: toAdd });
 });
 
 app.post("/api/rooms/delete", (req, res) => {

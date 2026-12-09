@@ -1,61 +1,94 @@
 import React from 'react';
-import { BookOpen, User, Flame } from 'lucide-react';
+import { BookOpen, User, Sun, Moon } from 'lucide-react';
 
 interface NavbarProps {
   userName: string;
   setUserName: (name: string) => void;
   onOpenRoles: () => void;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   userName,
   setUserName,
   onOpenRoles,
+  theme,
+  onToggleTheme,
 }) => {
   return (
-    <header className="sticky top-0 z-40 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 px-4 py-3">
+    <header className="sticky top-0 z-40 bg-[#f6f1e7]/90 dark:bg-zinc-950/88 backdrop-blur-md border-b border-[#d6c9b4] dark:border-amber-500/20 px-4 py-3 transition-colors">
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-        {/* Logo */}
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-red-600 to-red-900 border border-red-500/40 flex items-center justify-center text-white shadow-lg shadow-red-950/50">
-            <Flame className="w-6 h-6 animate-pulse" />
+        {/* Brand Logo with Crowned Mafia Noir Icon */}
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="w-11 h-11 rounded-xl overflow-hidden border border-amber-600/60 dark:border-amber-500/50 shadow-md shadow-red-950/30 bg-black shrink-0">
+            <img
+              src="/assets/aistudio/Crowned_Mafia_Noir_Icon_c7030e33.png"
+              alt="Mafiya UZ Ikonkasi"
+              className="w-full h-full object-cover"
+              referrerPolicy="no-referrer"
+            />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-black text-white tracking-wider uppercase font-mono">
-                MAFIYA <span className="text-red-500">UZ</span>
+              <h1 className="font-display text-xl font-black tracking-wider text-[#1f1916] dark:text-white whitespace-nowrap">
+                MAFIYA <span className="text-red-700 dark:text-red-500">UZ</span>
               </h1>
-              <span className="px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-widest bg-red-950 text-red-400 border border-red-800/60 rounded-md">
-                LIVE
+              <span className="text-[11px] font-bold tracking-widest uppercase text-amber-700 dark:text-amber-400">
+                · LIVE
               </span>
             </div>
-            <p className="text-[11px] text-zinc-400 hidden sm:block">
+            <p className="text-[11px] text-[#5c5047] dark:text-zinc-400 hidden sm:block">
               O'zbekcha Onlayn Mafiya Platformasi
             </p>
           </div>
         </div>
 
         {/* Right Actions */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 shrink-0">
           {/* User Nickname Input */}
-          <div className="hidden md:flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-1.5">
-            <User className="w-4 h-4 text-red-400" />
+          <div className="hidden md:flex items-center gap-2 bg-[#ebe2d3] dark:bg-zinc-900/90 border border-[#cfc0a8] dark:border-zinc-800 focus-within:border-red-600 dark:focus-within:border-amber-500/60 rounded-xl px-3 py-1.5 transition-colors">
+            <User className="w-4 h-4 text-red-700 dark:text-red-400 shrink-0" />
             <input
               type="text"
               value={userName}
               onChange={(e) => setUserName(e.target.value)}
               placeholder="Taxallus..."
-              className="w-28 bg-transparent text-xs text-white placeholder-zinc-500 focus:outline-none"
+              maxLength={24}
+              aria-label="O'yinchi taxallusi"
+              className="w-28 bg-transparent text-xs font-medium text-[#1f1916] dark:text-white placeholder-[#7c6d61] dark:placeholder-zinc-500 focus:outline-none"
             />
           </div>
 
+          {/* Theme Switcher (Dark Rain / Light Slow-Mo Standoff) */}
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#ebe2d3] hover:bg-[#e2d6c2] dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-[#cfc0a8] dark:border-amber-500/25 text-xs font-semibold text-[#1f1916] dark:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title={theme === 'dark' ? "Kunduzgi rejimga o'tish" : "Tungi rejimga o'tish"}
+          >
+            {theme === 'dark' ? (
+              <>
+                <Sun className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="hidden sm:inline">Kunduzgi</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-4 h-4 text-red-700 shrink-0" />
+                <span className="hidden sm:inline">Tungi</span>
+              </>
+            )}
+          </button>
+
           {/* Roles Encyclopedia Button */}
           <button
+            type="button"
             onClick={onOpenRoles}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-200 transition-all hover:border-zinc-700"
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-700 hover:bg-red-600 dark:bg-red-600 dark:hover:bg-red-500 border border-amber-500/40 text-xs font-bold text-white shadow-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <BookOpen className="w-4 h-4 text-amber-400" />
+            <BookOpen className="w-4 h-4 text-amber-300 shrink-0" />
             <span className="hidden sm:inline">Rollar Ensiklopediyasi</span>
+            <span className="sm:hidden">Rollar</span>
           </button>
         </div>
       </div>

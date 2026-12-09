@@ -1,102 +1,89 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg-day: linear-gradient(135deg, #0284c7 0%, #0369a1 35%, #0f172a 100%);
-  --bg-night: linear-gradient(135deg, #020617 0%, #0f172a 50%, #1e1b4b 100%);
-  
-  --glass-bg-day: rgba(255, 255, 255, 0.14);
-  --glass-bg-night: rgba(15, 23, 42, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.22);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-  
-  --accent-red: #ef4444;
-  --accent-blue: #38bdf8;
-  --accent-gold: #fbbf24;
-  --accent-green: #34d399;
-  --accent-purple: #a855f7;
-  --text-main: #f8fafc;
-  --text-muted: #cbd5e1;
+  --font-display: 'Cinzel', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
 }
 
 body {
-  background: var(--bg-day);
-  color: var(--text-main);
+  font-family: var(--font-sans);
   min-height: 100vh;
   margin: 0;
-  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  transition: background 0.8s cubic-bezier(0.4, 0, 0.2, 1);
   overflow-x: hidden;
+  background-color: #f4efe6;
+  color: #1f1916;
+  transition: background-color 0.4s ease, color 0.3s ease;
 }
 
-body.night-mode {
-  background: var(--bg-night);
+html.dark body {
+  background-color: #09090b;
+  color: #f4f4f5;
 }
 
-/* Glassmorphism utility */
-.glass-panel {
-  background: var(--glass-bg-day);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow);
-  border-radius: 16px;
+.font-display {
+  font-family: var(--font-display);
 }
 
-body.night-mode .glass-panel {
-  background: var(--glass-bg-night);
-  border-color: rgba(255, 255, 255, 0.12);
+.font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-/* Celestial Background Horizontal Shift */
-.sky-container {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 0;
-  overflow: hidden;
+/* Slow-motion cinematic background drift */
+@keyframes slowMotionDrift {
+  0% {
+    transform: scale(1.03) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.08) translate3d(-1.2%, -0.8%, 0);
+  }
+  100% {
+    transform: scale(1.03) translate3d(0, 0, 0);
+  }
 }
 
-.celestial-body {
-  position: absolute;
-  top: 30px;
-  font-size: 8rem;
-  transition: left 1.6s cubic-bezier(0.34, 1.25, 0.64, 1), opacity 1s ease, transform 1.2s ease;
-  user-select: none;
+@keyframes noirBreathing {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.05) translate3d(0.6%, -0.5%, 0);
+  }
+  100% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
 }
 
-.sun-icon {
-  left: 80%;
-  transform: translateX(-50%) scale(1.1) rotate(0deg);
-  opacity: 1;
-  filter: drop-shadow(0 0 55px rgba(251, 191, 36, 0.95)) drop-shadow(0 0 100px rgba(245, 158, 11, 0.6));
-  animation: sunGlow 4s infinite alternate ease-in-out;
+.animate-slow-motion {
+  animation: slowMotionDrift 26s ease-in-out infinite;
 }
 
-@keyframes sunGlow {
-  0% { filter: drop-shadow(0 0 45px rgba(251, 191, 36, 0.8)) drop-shadow(0 0 80px rgba(245, 158, 11, 0.5)); }
-  100% { filter: drop-shadow(0 0 75px rgba(251, 191, 36, 1)) drop-shadow(0 0 130px rgba(251, 146, 60, 0.8)); }
+.animate-noir-drift {
+  animation: noirBreathing 22s ease-in-out infinite;
 }
 
-body.night-mode .sun-icon {
-  left: 115%;
-  transform: translateX(0) scale(0.6) rotate(180deg);
-  opacity: 0;
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.moon-icon {
-  left: -15%;
-  transform: translateX(0) scale(0.6) rotate(-90deg);
-  opacity: 0;
-  filter: drop-shadow(0 0 45px rgba(129, 140, 248, 0.9)) drop-shadow(0 0 90px rgba(99, 102, 241, 0.6));
+.animate-fade-in {
+  animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-body.night-mode .moon-icon {
-  left: 80%;
-  transform: translateX(-50%) scale(1.1) rotate(0deg);
-  opacity: 1;
+@media (prefers-reduced-motion: reduce) {
+  .animate-slow-motion,
+  .animate-noir-drift {
+    animation: none;
+  }
 }
 
 /* Custom Scrollbar */
@@ -104,12 +91,12 @@ body.night-mode .moon-icon {
   width: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.1);
+  background: rgba(0, 0, 0, 0.08);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(185, 28, 28, 0.35);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.4);
+  background: rgba(212, 175, 55, 0.6);
 }

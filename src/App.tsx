@@ -4,13 +4,26 @@ import { LobbyView } from './components/LobbyView';
 import { GameRoomView } from './components/GameRoomView';
 import { RolesModal } from './components/RolesModal';
 import { CreateRoomModal } from './components/CreateRoomModal';
+import { AtmosphericBackground } from './components/AtmosphericBackground';
 import { RoomSummary, GameState, Role } from './types';
+import { ROLES_DATA } from './data/roles';
+import { gameApi } from './services/gameApi';
 import { soundEngine } from './utils/sound';
+import { AlertCircle, X } from 'lucide-react';
 
 export default function App() {
-  const [userName, setUserName] = useState<string>(() => {
-    return localStorage.getItem('mafia_user_name') || `O'yinchi_${Math.floor(100 + Math.random() * 900)}`;
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    const saved = localStorage.getItem('mafia_theme');
+    return saved === 'light' ? 'light' : 'dark';
   });
+
+  const [userName, setUserName] = useState<string>(() => {
+    return (
+      localStorage.getItem('mafia_user_name') ||
+      `O'yinchi_${Math.floor(100 + Math.random() * 900)}`
+    );
+  });
+
   const [userId] = useState<string>(() => {
     let id = localStorage.getItem('mafia_user_id');
     if (!id) {
@@ -23,12 +36,18 @@ export default function App() {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [gameState, setGameState] = useState<GameState | null>(null);
-  const [roles, setRoles] = useState<Record<string, Role>>({});
+  const [roles, setRoles] = useState<Record<string, Role>>(ROLES_DATA);
 
   const [isRolesOpen, setIsRolesOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isLoadingRooms, setIsLoadingRooms] = useState(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    localStorage.setItem('mafia_theme', theme);
+  }, [theme]);
 
   useEffect(() => {
     localStorage.setItem('mafia_user_name', userName);
@@ -38,27 +57,21 @@ export default function App() {
     soundEngine.enabled = soundEnabled;
   }, [soundEnabled]);
 
-  // Fetch Roles
+  // Load Roles (bundled immediately + sync with API if present)
   useEffect(() => {
-    fetch('/api/roles')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.roles) {
-          setRoles(data.roles);
-        }
-      })
-      .catch((err) => console.error('Roles load error:', err));
+    gameApi.getRoles().then((loadedRoles) => {
+      if (loadedRoles && Object.keys(loadedRoles).length > 0) {
+        setRoles(loadedRoles);
+      }
+    });
   }, []);
 
   // Fetch Rooms
   const fetchRooms = useCallback(async () => {
     setIsLoadingRooms(true);
     try {
-      const res = await fetch('/api/rooms');
-      const data = await res.json();
-      if (data.rooms) {
-        setRooms(data.rooms);
-      }
+      const list = await gameApi.getRooms();
+      setRooms(list);
     } catch (err) {
       console.error('Fetch rooms error:', err);
     } finally {
@@ -69,231 +82,201 @@ export default function App() {
   useEffect(() => {
     if (!activeRoomId) {
       fetchRooms();
-      const timer = setInterval(fetchRooms, 5000);
+      const timer = setInterval(fetchRooms, 4000);
       return () => clearInterval(timer);
     }
   }, [activeRoomId, fetchRooms]);
 
   // Poll Game State when in room
+  const refreshActiveGameState = useCallback(
+    async (roomId: string) => {
+      const state = await gameApi.getGameState(roomId, userId);
+      if (!state) {
+        setActiveRoomId(null);
+        setGameState(null);
+        return;
+      }
+      setGameState(state);
+    },
+    [userId]
+  );
+
   useEffect(() => {
     if (!activeRoomId) return;
 
-    const pollGameState = async () => {
-      try {
-        const res = await fetch(`/api/game/state?roomId=${activeRoomId}&userId=${userId}`);
-        if (!res.ok) {
-          setActiveRoomId(null);
-          return;
-        }
-        const data = await res.json();
-        setGameState(data);
-      } catch (err) {
-        console.error('Poll state error:', err);
-      }
-    };
+    refreshActiveGameState(activeRoomId);
+    const interval = setInterval(() => {
+      refreshActiveGameState(activeRoomId);
+    }, 1000);
 
-    pollGameState();
-    const interval = setInterval(pollGameState, 1000);
     return () => clearInterval(interval);
-  }, [activeRoomId, userId]);
+  }, [activeRoomId, refreshActiveGameState]);
 
   // Join Room Handler
   const handleJoinRoom = async (roomId: string) => {
+    setErrorBanner(null);
     try {
-      const res = await fetch('/api/rooms/join', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roomId,
-          userId,
-          userName,
-        }),
-      });
-
-      const data = await res.json();
+      const data = await gameApi.joinRoom(roomId, userId, userName);
       if (data.success) {
         setActiveRoomId(roomId);
+        const state = await gameApi.getGameState(roomId, userId);
+        if (state) {
+          setGameState(state);
+        }
       } else {
-        alert(data.error || 'Xonaga kirib bo\'lmadi');
+        setErrorBanner(data.error || "Xonaga kirib bo'lmadi");
       }
     } catch (err) {
       console.error('Join room error:', err);
+      setErrorBanner("Xonaga ulanishda xatolik yuz berdi");
     }
   };
 
-  // Create Room Handler
+  // Create Room Handler -> creates room AND immediately enters it
   const handleCreateRoom = async (name: string, maxPlayers: number, type: string) => {
+    setErrorBanner(null);
     try {
-      const res = await fetch('/api/rooms/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          max_players: maxPlayers,
-          type,
-        }),
-      });
-
-      const data = await res.json();
+      const data = await gameApi.createRoom(name, maxPlayers, type);
       if (data.success && data.room) {
         await handleJoinRoom(data.room.id);
+      } else {
+        setErrorBanner("Yangi xona yaratib bo'lmadi");
       }
     } catch (err) {
       console.error('Create room error:', err);
+      setErrorBanner('Xona yaratishda xatolik yuz berdi');
     }
   };
 
   // Send Action Handler
   const handleSendAction = async (targetId: string, actionType: string) => {
     if (!activeRoomId) return;
-    try {
-      const res = await fetch('/api/game/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roomId: activeRoomId,
-          userId,
-          targetId,
-          actionType,
-        }),
-      });
-      const data = await res.json();
-      return data.message;
-    } catch (err) {
-      console.error('Send action error:', err);
-    }
+    const msg = await gameApi.sendAction(activeRoomId, userId, targetId, actionType);
+    await refreshActiveGameState(activeRoomId);
+    return msg;
   };
 
   // Send Chat Message Handler
   const handleSendMessage = async (text: string) => {
     if (!activeRoomId) return;
-    try {
-      await fetch('/api/game/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roomId: activeRoomId,
-          userId,
-          text,
-        }),
-      });
-    } catch (err) {
-      console.error('Send message error:', err);
-    }
+    await gameApi.sendMessage(activeRoomId, userId, text);
+    await refreshActiveGameState(activeRoomId);
   };
 
   // Leave Room Handler
   const handleLeaveRoom = async () => {
     if (activeRoomId) {
-      try {
-        await fetch('/api/game/leave', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            roomId: activeRoomId,
-            userId,
-          }),
-        });
-      } catch (err) {
-        console.error('Leave room error:', err);
-      }
+      await gameApi.leaveRoom(activeRoomId, userId);
     }
     setActiveRoomId(null);
     setGameState(null);
+    fetchRooms();
   };
 
   // Delete Room Handler
   const handleDeleteRoom = async (roomId: string) => {
-    try {
-      const res = await fetch('/api/rooms/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomId }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        fetchRooms();
-      }
-    } catch (err) {
-      console.error('Delete room error:', err);
+    const ok = await gameApi.deleteRoom(roomId);
+    if (ok) {
+      fetchRooms();
     }
   };
 
   // Start Game Handler
   const handleStartGame = async () => {
     if (!activeRoomId) return;
-    try {
-      await fetch('/api/game/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomId: activeRoomId }),
-      });
-    } catch (err) {
-      console.error('Start game error:', err);
-    }
+    await gameApi.startGame(activeRoomId);
+    await refreshActiveGameState(activeRoomId);
   };
 
   // Restart Game Handler
   const handleRestartGame = async () => {
     if (!activeRoomId) return;
-    try {
-      await fetch('/api/game/restart', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomId: activeRoomId }),
-      });
-    } catch (err) {
-      console.error('Restart game error:', err);
-    }
+    await gameApi.restartGame(activeRoomId);
+    await refreshActiveGameState(activeRoomId);
+  };
+
+  // Add Bots Handler
+  const handleAddBots = async () => {
+    if (!activeRoomId) return;
+    await gameApi.addBots(activeRoomId, 5);
+    await refreshActiveGameState(activeRoomId);
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans selection:bg-red-600 selection:text-white">
-      {/* Top Navigation */}
-      <Navbar
-        userName={userName}
-        setUserName={setUserName}
-        onOpenRoles={() => setIsRolesOpen(true)}
-      />
+    <div className="relative min-h-screen text-[#1f1916] dark:text-zinc-100 selection:bg-red-700 selection:text-white">
+      {/* Animated Full-Screen Atmospheric Background */}
+      <AtmosphericBackground theme={theme} />
 
-      {/* Main View Area */}
-      <main className="pb-12">
-        {activeRoomId && gameState ? (
-          <GameRoomView
-            gameState={gameState}
-            userId={userId}
-            onSendAction={handleSendAction}
-            onSendMessage={handleSendMessage}
-            onLeaveRoom={handleLeaveRoom}
-            soundEnabled={soundEnabled}
-            onToggleSound={() => setSoundEnabled(!soundEnabled)}
-            onStartGame={handleStartGame}
-            onRestartGame={handleRestartGame}
-          />
-        ) : (
-          <LobbyView
-            rooms={rooms}
-            onJoinRoom={handleJoinRoom}
-            onOpenCreateModal={() => setIsCreateOpen(true)}
-            onDeleteRoom={handleDeleteRoom}
-            onRefresh={fetchRooms}
-            isLoading={isLoadingRooms}
-          />
+      <div className="relative z-10 min-h-screen flex flex-col">
+        {/* Top Navigation */}
+        <Navbar
+          userName={userName}
+          setUserName={setUserName}
+          onOpenRoles={() => setIsRolesOpen(true)}
+          theme={theme}
+          onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        />
+
+        {/* Inline Error Notification */}
+        {errorBanner && (
+          <div className="max-w-7xl mx-auto w-full px-4 pt-4">
+            <div className="p-3.5 rounded-xl bg-red-950/90 border border-red-600 text-red-100 text-xs font-semibold flex items-center justify-between gap-3 shadow-lg">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>{errorBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setErrorBanner(null)}
+                className="p-1 rounded-lg hover:bg-black/30 cursor-pointer"
+                aria-label="Yopish"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         )}
-      </main>
 
-      {/* Modals */}
-      <RolesModal
-        isOpen={isRolesOpen}
-        onClose={() => setIsRolesOpen(false)}
-        roles={roles}
-      />
+        {/* Main View Area */}
+        <main className="flex-1 pb-12">
+          {activeRoomId && gameState ? (
+            <GameRoomView
+              gameState={gameState}
+              userId={userId}
+              onSendAction={handleSendAction}
+              onSendMessage={handleSendMessage}
+              onLeaveRoom={handleLeaveRoom}
+              soundEnabled={soundEnabled}
+              onToggleSound={() => setSoundEnabled(!soundEnabled)}
+              onStartGame={handleStartGame}
+              onRestartGame={handleRestartGame}
+              onAddBots={handleAddBots}
+            />
+          ) : (
+            <LobbyView
+              rooms={rooms}
+              onJoinRoom={handleJoinRoom}
+              onOpenCreateModal={() => setIsCreateOpen(true)}
+              onDeleteRoom={handleDeleteRoom}
+              onRefresh={fetchRooms}
+              isLoading={isLoadingRooms}
+            />
+          )}
+        </main>
 
-      <CreateRoomModal
-        isOpen={isCreateOpen}
-        onClose={() => setIsCreateOpen(false)}
-        onCreate={handleCreateRoom}
-      />
+        {/* Modals */}
+        <RolesModal
+          isOpen={isRolesOpen}
+          onClose={() => setIsRolesOpen(false)}
+          roles={roles}
+        />
+
+        <CreateRoomModal
+          isOpen={isCreateOpen}
+          onClose={() => setIsCreateOpen(false)}
+          onCreate={handleCreateRoom}
+        />
+      </div>
     </div>
   );
 }
